@@ -167,6 +167,9 @@ export class CoupleService {
         'You are not the receiver of this invitation',
       );
     }
+    if (invitation.status !== InvitationStatus.PENDING) {
+      throw new BadRequestException('Invitation is no longer pending');
+    }
     invitation.status = InvitationStatus.REJECTED;
     await invitation.save();
     return invitation;
@@ -206,8 +209,11 @@ export class CoupleService {
         .session(session);
 
       if (existingCouple) {
-        invitation.status = InvitationStatus.REJECTED;
-        await invitation.save({ session });
+        await session.abortTransaction();
+        await this.invitationModel.updateOne(
+          { _id: invitation._id, status: InvitationStatus.PENDING },
+          { $set: { status: InvitationStatus.REJECTED } },
+        );
         throw new ConflictException(
           'Either you or your partner is already in an active couple',
         );
@@ -256,7 +262,7 @@ export class CoupleService {
         // Simply delete the broken period and reactivate the relationship with same start date
         await this.couplePeriodModel.deleteOne(
           { _id: brokenPeriodToday._id },
-          { session }
+          { session },
         );
 
         // Create new period with original start_date
@@ -311,7 +317,9 @@ export class CoupleService {
       await session.commitTransaction();
       return couple;
     } catch (error) {
-      await session.abortTransaction();
+      if (session.inTransaction()) {
+        await session.abortTransaction();
+      }
       throw error;
     } finally {
       session.endSession();
@@ -355,9 +363,7 @@ export class CoupleService {
     for (const period of periods) {
       const startDate = new Date(period.start_date);
       const endDate = new Date(
-        period.status === CoupleStatus.BROKEN_UP
-          ? period.end_date
-          : today,
+        period.status === CoupleStatus.BROKEN_UP ? period.end_date : today,
       );
 
       // Skip BROKEN_UP periods that were broken on the same day they started
@@ -525,8 +531,8 @@ export class CoupleService {
         $or: [{ user_1: userObjectId }, { user_2: userObjectId }],
         status: CoupleStatus.ACTIVE,
       })
-      .populate('user_1', 'name email avatar')
-      .populate('user_2', 'name email avatar');
+      .populate('user_1', 'name email phone avatar')
+      .populate('user_2', 'name email phone avatar');
 
     if (!couple) {
       throw new NotFoundException('Couple not found');

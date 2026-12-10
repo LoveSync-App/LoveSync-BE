@@ -75,7 +75,7 @@ export class ChatService {
     });
 
     if (!couple) {
-      throw new Error('Couple not found');
+      throw new NotFoundException('Couple not found');
     }
     const partnerId = couple.user_1.equals(senderObjectId)
       ? couple.user_2
@@ -147,22 +147,26 @@ export class ChatService {
       response,
     );
 
-    const fcmTokenPartner = await this.deviceModel.findOne({
-      user: partnerId,
-    });
-    const fcmToken = fcmTokenPartner?.token;
-    this.logger.log(
-      `Sending notification to partner with FCM token: ${fcmToken}`,
-    );
-    if (fcmToken) {
-      const partner = await this.userModel.findById(partnerId);
-      if (partner) {
+    try {
+      const fcmTokenPartner = await this.deviceModel.findOne({
+        user: partnerId,
+      });
+      const fcmToken = fcmTokenPartner?.token;
+      if (fcmToken) {
+        const sender = await this.userModel.findById(senderObjectId);
+        const senderName = sender?.name?.trim() || 'Người ấy';
         await this.notificationService.sendNotification(
           fcmToken,
           'LoveSync',
-          `${partner.name} vừa gửi tin nhắn cho bạn`,
+          `${senderName} vừa gửi tin nhắn cho bạn`,
         );
       }
+    } catch (error) {
+      this.logger.warn(
+        `Failed to send chat FCM notification to partner ${partnerId.toString()}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
     }
     return response;
   }
