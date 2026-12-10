@@ -158,6 +158,9 @@ export class CoupleService {
   }
 
   public async rejectInvitation(invitationId: string, userId: string) {
+    if (!Types.ObjectId.isValid(invitationId)) {
+      throw new BadRequestException('Invalid invitation id');
+    }
     const invitation = await this.invitationModel.findById(invitationId);
     if (!invitation) {
       throw new NotFoundException('Invitation not found');
@@ -176,6 +179,9 @@ export class CoupleService {
   }
 
   public async acceptInvitation(invitationId: string, userId: string) {
+    if (!Types.ObjectId.isValid(invitationId)) {
+      throw new BadRequestException('Invalid invitation id');
+    }
     const session = await this.connection.startSession();
     session.startTransaction();
 

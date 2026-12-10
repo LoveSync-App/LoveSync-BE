@@ -100,6 +100,12 @@ export class LocationGateway
         userId,
         `locations:${client.id}`,
       );
+      const stillConnected = Array.from(this.socketUsers.values()).includes(
+        userId,
+      );
+      if (!stillConnected) {
+        this.lastUpdateAtByUser.delete(userId);
+      }
     }
   }
 

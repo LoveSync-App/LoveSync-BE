@@ -1,7 +1,11 @@
 import { InjectModel } from '@nestjs/mongoose';
 import { Memory, MemoryDocument } from './schemas/memory.schema';
 import { Model, Types } from 'mongoose';
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { CreateMemoryDto } from './dto/create-memory.dto';
 import { User, UserDocument } from '../users/schemas/user.schema';
 import { Couple, CoupleDocument } from '../couples/schemas/couple.schema';
@@ -44,6 +48,9 @@ export class MemoryService {
 
   // Xóa kỷ niệm theo id cho couple hiện tại
   public async deleteMemoryById(userId: string, memoryId: string) {
+    if (!Types.ObjectId.isValid(memoryId)) {
+      throw new BadRequestException('Invalid memory id');
+    }
     const couple = await this.getCoupleInfoByUserId(userId);
     const objectMemoryId = new Types.ObjectId(memoryId);
     const deletedMemory = await this.memoryModel.findOneAndDelete({
