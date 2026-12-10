@@ -24,6 +24,9 @@ services:
       MINIO_BUCKET: ${MINIO_BUCKET:-lovesync}
       MINIO_PUBLIC_URL: ${MINIO_PUBLIC_URL:-http://localhost:9000}
       MINIO_REGION: ${MINIO_REGION:-us-east-1}
+      LIVEKIT_URL: ${LIVEKIT_URL:-ws://localhost:7880}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-devkey}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-lovesync_dev_secret_key_change_me_32ch}
     depends_on:
       mongo:
         condition: service_healthy
@@ -31,6 +34,8 @@ services:
         condition: service_healthy
       minio:
         condition: service_healthy
+      livekit:
+        condition: service_started
 
   mongo:
     image: mongo:7
@@ -78,6 +83,21 @@ services:
       interval: 15s
       timeout: 5s
       retries: 5
+
+  livekit:
+    image: livekit/livekit-server:latest
+    container_name: lovesync-livekit
+    restart: unless-stopped
+    command:
+      - --dev
+      - --bind
+      - 0.0.0.0
+      - --keys
+      - '${LIVEKIT_API_KEY:-devkey}: ${LIVEKIT_API_SECRET:-lovesync_dev_secret_key_change_me_32ch}'
+    ports:
+      - '${LIVEKIT_PORT:-7880}:7880'
+      - '7881:7881'
+      - '7882:7882/udp'
 
 volumes:
   mongo_data:
