@@ -61,7 +61,7 @@ export class CallService {
     private readonly notificationService: NotificationService,
     private readonly callGateway: CallGateway,
     private readonly chatService: ChatService,
-  ) { }
+  ) {}
 
   async create(userId: string, dto: CreateCallDto) {
     const callerId = this.toObjectId(userId);
@@ -409,29 +409,69 @@ export class CallService {
       event.event === 'participant_connection_aborted' ||
       event.event === 'room_finished'
     ) {
-      const call = await this.callModel.findOne({
-        roomName,
-        status: { $in: ACTIVE_CALL_STATUSES },
-        lastWebhookEventId: { $ne: event.id },
-      });
+      const parsedCreatedAt = Number(event.createdAt);
+      const endedAt =
+        Number.isFinite(parsedCreatedAt) && parsedCreatedAt > 0
+          ? new Date(parsedCreatedAt * 1000)
+          : new Date();
 
-      if (call) {
-        const endedAt = new Date(Number(event.createdAt) * 1000);
-        const status =
-          call.status === CallStatus.ONGOING
-            ? CallStatus.ENDED
-            : CallStatus.MISSED;
-        call.status = status;
-        call.active = false;
-        call.endedAt = endedAt;
-        call.durationSeconds = this.calculateDuration(call.answeredAt, endedAt);
-        call.lastWebhookEventId = event.id;
-        await call.save();
-        await this.syncCallTimeline(call);
+      let updatedCall = await this.callModel.findOneAndUpdate(
+        {
+          roomName,
+          status: CallStatus.ONGOING,
+          lastWebhookEventId: { $ne: event.id },
+        },
+        {
+          $set: {
+            status: CallStatus.ENDED,
+            active: false,
+            endedAt,
+            lastWebhookEventId: event.id,
+          },
+        },
+        { returnDocument: 'after' },
+      );
+
+      if (updatedCall) {
+        const durationSeconds = this.calculateDuration(
+          updatedCall.answeredAt,
+          endedAt,
+        );
+        if (updatedCall.durationSeconds !== durationSeconds) {
+          await this.callModel.updateOne(
+            { _id: updatedCall._id },
+            { $set: { durationSeconds } },
+          );
+          updatedCall.durationSeconds = durationSeconds;
+        }
+      } else {
+        updatedCall = await this.callModel.findOneAndUpdate(
+          {
+            roomName,
+            status: CallStatus.RINGING,
+            lastWebhookEventId: { $ne: event.id },
+          },
+          {
+            $set: {
+              status: CallStatus.MISSED,
+              active: false,
+              endedAt,
+              durationSeconds: 0,
+              lastWebhookEventId: event.id,
+            },
+          },
+          { returnDocument: 'after' },
+        );
+      }
+
+      if (updatedCall) {
+        await this.syncCallTimeline(updatedCall);
         this.emitToParticipants(
-          call,
-          status === CallStatus.ENDED ? 'call:ended' : 'call:missed',
-          call.toObject(),
+          updatedCall,
+          updatedCall.status === CallStatus.ENDED
+            ? 'call:ended'
+            : 'call:missed',
+          updatedCall.toObject(),
         );
       }
     }
@@ -560,32 +600,44 @@ export class CallService {
 
   private async expireStaleRingingCalls() {
     const expiredBefore = new Date(Date.now() - this.ringTimeoutSeconds * 1000);
-    const staleCalls = await this.callModel.find({
-      status: CallStatus.RINGING,
-      createdAt: { $lte: expiredBefore },
-    });
+    const staleCalls = await this.callModel
+      .find({
+        status: CallStatus.RINGING,
+        createdAt: { $lte: expiredBefore },
+      })
+      .select('_id')
+      .lean();
     if (staleCalls.length === 0) {
       return;
     }
 
     const endedAt = new Date();
-    await this.callModel.updateMany(
-      { _id: { $in: staleCalls.map((call) => call._id) } },
-      {
-        $set: {
-          status: CallStatus.MISSED,
-          active: false,
-          endedAt,
+    for (const candidate of staleCalls) {
+      const expiredCall = await this.callModel.findOneAndUpdate(
+        {
+          _id: candidate._id,
+          status: CallStatus.RINGING,
+          createdAt: { $lte: expiredBefore },
         },
-      },
-    );
-    for (const call of staleCalls) {
-      call.status = CallStatus.MISSED;
-      call.active = false;
-      call.endedAt = endedAt;
-      await this.syncCallTimeline(call);
-      this.emitToParticipants(call, 'call:missed', call.toObject());
-      void this.deleteLiveKitRoom(call.roomName);
+        {
+          $set: {
+            status: CallStatus.MISSED,
+            active: false,
+            endedAt,
+          },
+        },
+        { returnDocument: 'after' },
+      );
+      if (!expiredCall) {
+        continue;
+      }
+      await this.syncCallTimeline(expiredCall);
+      this.emitToParticipants(
+        expiredCall,
+        'call:missed',
+        expiredCall.toObject(),
+      );
+      void this.deleteLiveKitRoom(expiredCall.roomName);
     }
   }
 
