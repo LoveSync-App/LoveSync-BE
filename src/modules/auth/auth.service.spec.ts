@@ -19,9 +19,9 @@ describe('AuthService.resetPassword atomic OTP attempts (LSV2-4)', () => {
       get: jest
         .fn()
         .mockResolvedValue(JSON.stringify({ hash: validHash, attempts: 0 })),
-      incr: jest.fn().mockImplementation(async () => {
+      incr: jest.fn().mockImplementation(() => {
         counter += 1;
-        return counter;
+        return Promise.resolve(counter);
       }),
       ttl: jest.fn().mockResolvedValue(120),
       expire: jest.fn().mockResolvedValue(1),

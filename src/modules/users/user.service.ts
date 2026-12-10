@@ -1,7 +1,12 @@
 import { InjectModel } from '@nestjs/mongoose';
 import { User, UserDocument } from './schemas/user.schema';
 import { Model } from 'mongoose';
-import { forwardRef, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  forwardRef,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { UpdateMeDto } from './dto/update-me.dto';
 import { UserStatus } from './enum/user-role.enum';
 import { AuthSessionService } from '../auth/auth-session.service';

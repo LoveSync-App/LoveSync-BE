@@ -14,6 +14,10 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { InvitationStatus } from './enum/invitation-status.enum';
 import { UpdateCoupleStartDateDto } from './dto/update-couple-start-date.dto';
 
+interface AuthenticatedRequest {
+  user: { id: string };
+}
+
 @UseGuards(JwtAuthGuard)
 @Controller('couples')
 export class CoupleController {
@@ -22,7 +26,7 @@ export class CoupleController {
   // Lấy mã COUPLE của người dùng
   @Get('code/me')
   @HttpCode(200)
-  async getMyCoupleCode(@Req() req) {
+  async getMyCoupleCode(@Req() req: AuthenticatedRequest) {
     const userId = req.user.id;
     const response = await this.coupleService.getMyCoupleCode(userId);
     return {
@@ -49,7 +53,10 @@ export class CoupleController {
   // Liên kết cặp đôi
   @Post('code/:code')
   @HttpCode(201)
-  async linkCouple(@Param('code') code: string, @Req() req) {
+  async linkCouple(
+    @Param('code') code: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
     const userId = req.user.id;
     const couple = await this.coupleService.linkCouple(userId, code);
     return {
@@ -62,7 +69,7 @@ export class CoupleController {
   // Hủy liên kết cặp đôi
   @Patch('me/unlink')
   @HttpCode(200)
-  async unlinkCouple(@Req() req) {
+  async unlinkCouple(@Req() req: AuthenticatedRequest) {
     const userId = req.user.id;
     const couple = await this.coupleService.unlinkCouple(userId);
     return {
@@ -75,7 +82,7 @@ export class CoupleController {
   // Hiển thị số ngày yêu nhau
   @Get('me/love-days')
   @HttpCode(200)
-  async getLoveDays(@Req() req) {
+  async getLoveDays(@Req() req: AuthenticatedRequest) {
     const userId = req.user.id;
     const couple = await this.coupleService.getLoveDays(userId);
     return {
@@ -87,7 +94,10 @@ export class CoupleController {
 
   @Patch('me/start-date')
   @HttpCode(200)
-  async updateStartDate(@Req() req, @Body() dto: UpdateCoupleStartDateDto) {
+  async updateStartDate(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: UpdateCoupleStartDateDto,
+  ) {
     const result = await this.coupleService.updateStartDate(
       req.user.id,
       dto.startDate,
@@ -101,7 +111,7 @@ export class CoupleController {
 
   @Get('me')
   @HttpCode(200)
-  async getMyCouple(@Req() req) {
+  async getMyCouple(@Req() req: AuthenticatedRequest) {
     const userId = req.user.id;
     const couple = await this.coupleService.getMyCouple(userId);
     return {
@@ -114,21 +124,13 @@ export class CoupleController {
   @Get('invitations/:status')
   @HttpCode(200)
   async getInvitationByStatus(
-    @Req() req,
+    @Req() req: AuthenticatedRequest,
     @Param('status') status: InvitationStatus,
   ) {
     const userId = req.user.id;
     const invitations = await this.coupleService.getInvitationByIdAndStatus(
       userId,
       status,
-    );
-    console.log(
-      'Invitations for userId:',
-      userId,
-      'with status:',
-      status,
-      'are:',
-      invitations,
     );
     return {
       success: true,
@@ -140,7 +142,7 @@ export class CoupleController {
   @Patch('invitations/:invitationId/accept')
   @HttpCode(200)
   async acceptInvitation(
-    @Req() req,
+    @Req() req: AuthenticatedRequest,
     @Param('invitationId') invitationId: string,
   ) {
     const userId = req.user.id;
@@ -155,7 +157,7 @@ export class CoupleController {
   @Patch('invitations/:invitationId/reject')
   @HttpCode(200)
   async rejectInvitation(
-    @Req() req,
+    @Req() req: AuthenticatedRequest,
     @Param('invitationId') invitationId: string,
   ) {
     const userId = req.user.id;

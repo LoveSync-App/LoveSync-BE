@@ -18,13 +18,20 @@ describe('Upload security & validation (LSV2-2)', () => {
   });
 
   it('accepts allowed image MIME types and rejects executable/HTML files', () => {
-    const filter = imageUploadMulterOptions.fileFilter!;
-    const okCb = jest.fn();
-    filter({} as never, { mimetype: 'image/jpeg' } as never, okCb);
+    const okCb = jest.fn<void, [Error | null, boolean]>();
+    imageUploadMulterOptions.fileFilter?.(
+      {},
+      { mimetype: 'image/jpeg' } as never,
+      okCb,
+    );
     expect(okCb).toHaveBeenCalledWith(null, true);
 
-    const badCb = jest.fn();
-    filter({} as never, { mimetype: 'text/html' } as never, badCb);
+    const badCb = jest.fn<void, [Error | null, boolean]>();
+    imageUploadMulterOptions.fileFilter?.(
+      {},
+      { mimetype: 'text/html' } as never,
+      badCb,
+    );
     expect(badCb.mock.calls[0][0]).toBeInstanceOf(BadRequestException);
     expect(badCb.mock.calls[0][1]).toBe(false);
   });

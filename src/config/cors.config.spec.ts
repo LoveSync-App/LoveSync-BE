@@ -8,19 +8,19 @@ describe('CORS allowlist config (LSV2-3)', () => {
   });
 
   it('allows requests without Origin header (mobile native clients)', () => {
-    expect(isOriginAllowed(undefined, ['https://app.lovesync.vn'], 'production')).toBe(
-      true,
-    );
+    expect(
+      isOriginAllowed(undefined, ['https://app.lovesync.vn'], 'production'),
+    ).toBe(true);
   });
 
   it('allows only configured origins when allowlist is set', () => {
     const allowlist = ['https://app.lovesync.vn'];
-    expect(isOriginAllowed('https://app.lovesync.vn', allowlist, 'production')).toBe(
-      true,
-    );
-    expect(isOriginAllowed('https://evil.example.com', allowlist, 'production')).toBe(
-      false,
-    );
+    expect(
+      isOriginAllowed('https://app.lovesync.vn', allowlist, 'production'),
+    ).toBe(true);
+    expect(
+      isOriginAllowed('https://evil.example.com', allowlist, 'production'),
+    ).toBe(false);
   });
 
   it('blocks unknown browser origins in production when allowlist is empty', () => {

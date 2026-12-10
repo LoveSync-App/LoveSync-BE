@@ -47,7 +47,9 @@ export function createMulterValidationOptions(
       const mime = (file?.mimetype || '').toLowerCase();
       if (!allowedMimeTypes.has(mime)) {
         return callback(
-          new BadRequestException(`Unsupported file type: ${mime || 'unknown'}`),
+          new BadRequestException(
+            `Unsupported file type: ${mime || 'unknown'}`,
+          ),
           false,
         );
       }

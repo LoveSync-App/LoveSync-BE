@@ -50,8 +50,9 @@ describe('CoupleService (LSV2-11)', () => {
     const session = {
       startTransaction: jest.fn(),
       inTransaction: jest.fn(() => inTx),
-      abortTransaction: jest.fn().mockImplementation(async () => {
+      abortTransaction: jest.fn().mockImplementation(() => {
         inTx = false;
+        return Promise.resolve();
       }),
       commitTransaction: jest.fn(),
       endSession: jest.fn(),
@@ -98,25 +99,23 @@ describe('CoupleService (LSV2-11)', () => {
     const queryChain = {
       populate: populateMock,
     };
-    populateMock
-      .mockReturnValueOnce(queryChain)
-      .mockResolvedValueOnce({
-        _id: coupleId,
-        user_1: {
-          _id: userId,
-          name: 'A',
-          email: 'a@test.com',
-          phone: '0901111111',
-          avatar: 'a.png',
-        },
-        user_2: {
-          _id: partnerId,
-          name: 'B',
-          email: 'b@test.com',
-          phone: '0902222222',
-          avatar: 'b.png',
-        },
-      });
+    populateMock.mockReturnValueOnce(queryChain).mockResolvedValueOnce({
+      _id: coupleId,
+      user_1: {
+        _id: userId,
+        name: 'A',
+        email: 'a@test.com',
+        phone: '0901111111',
+        avatar: 'a.png',
+      },
+      user_2: {
+        _id: partnerId,
+        name: 'B',
+        email: 'b@test.com',
+        phone: '0902222222',
+        avatar: 'b.png',
+      },
+    });
 
     const coupleModel = {
       findOne: jest.fn().mockReturnValue(queryChain),
