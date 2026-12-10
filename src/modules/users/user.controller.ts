@@ -1,14 +1,14 @@
 import {
-    Body,
-    Controller,
-    Delete,
-    Get,
-    HttpCode,
-    Patch,
-    Req,
-    UploadedFile,
-    UseGuards,
-    UseInterceptors,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Patch,
+  Req,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { UserService } from './user.service';
@@ -19,55 +19,58 @@ import { UploadService } from '../uploads/upload.service';
 @UseGuards(JwtAuthGuard)
 @Controller('users')
 export class UserController {
-    constructor(
-        private readonly userService: UserService,
-        private readonly uploadService: UploadService,
-    ) { }
+  constructor(
+    private readonly userService: UserService,
+    private readonly uploadService: UploadService,
+  ) {}
 
-    @Get('me')
-    @HttpCode(200)
-    async getMe(@Req() req) {
-        const id = req.user.id;
-        const response = await this.userService.getById(id);
-        return {
-            success: true,
-            statusCode: 200,
-            data: response,
-        };
+  @Get('me')
+  @HttpCode(200)
+  async getMe(@Req() req) {
+    const id = req.user.id;
+    const response = await this.userService.getById(id);
+    return {
+      success: true,
+      statusCode: 200,
+      data: response,
+    };
+  }
+
+  @Patch('me')
+  @HttpCode(200)
+  @UseInterceptors(FileInterceptor('avatar'))
+  async updateMe(
+    @Req() req,
+    @Body() updateMeDto: UpdateMeDto,
+    @UploadedFile() avatar?: any,
+  ) {
+    const id = req.user.id;
+
+    if (avatar) {
+      const uploadResult = await this.uploadService.uploadImage(
+        avatar,
+        'avatars',
+      );
+      updateMeDto.avatar = uploadResult.url;
     }
 
-    @Patch('me')
-    @HttpCode(200)
-    @UseInterceptors(FileInterceptor('avatar'))
-    async updateMe(
-        @Req() req,
-        @Body() updateMeDto: UpdateMeDto,
-        @UploadedFile() avatar?: any,
-    ) {
-        const id = req.user.id;
+    const response = await this.userService.updateMe(id, updateMeDto);
+    return {
+      success: true,
+      statusCode: 200,
+      data: response,
+    };
+  }
 
-        if (avatar) {
-            const uploadResult = await this.uploadService.uploadImage(avatar);
-            updateMeDto.avatar = uploadResult.secure_url;
-        }
-
-        const response = await this.userService.updateMe(id, updateMeDto);
-        return {
-            success: true,
-            statusCode: 200,
-            data: response,
-        };
-    }
-
-    @Delete('me')
-    @HttpCode(200)
-    async deleteMe(@Req() req) {
-        const id = req.user.id;
-        const response = await this.userService.deleteMe(id);
-        return {
-            success: true,
-            statusCode: 200,
-            data: response,
-        };
-    }
+  @Delete('me')
+  @HttpCode(200)
+  async deleteMe(@Req() req) {
+    const id = req.user.id;
+    const response = await this.userService.deleteMe(id);
+    return {
+      success: true,
+      statusCode: 200,
+      data: response,
+    };
+  }
 }
