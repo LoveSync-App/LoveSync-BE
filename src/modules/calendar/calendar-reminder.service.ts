@@ -233,14 +233,15 @@ export class CalendarReminderService {
       errorInfo?: { code?: unknown };
       message?: unknown;
     };
-    const code = String(err.code ?? err.errorInfo?.code ?? '');
+    const rawCode = err.code ?? err.errorInfo?.code;
+    const code = typeof rawCode === 'string' ? rawCode : '';
     if (
       code === 'messaging/registration-token-not-registered' ||
       code === 'messaging/invalid-registration-token'
     ) {
       return true;
     }
-    const message = String(err.message ?? '');
+    const message = typeof err.message === 'string' ? err.message : '';
     return message.includes('registration-token-not-registered');
   }
 }

@@ -22,7 +22,7 @@ export class LocationService {
     @InjectModel(Couple.name)
     private readonly coupleModel: Model<CoupleDocument>,
     private readonly locationRealtime: LocationRealtimeService,
-  ) { }
+  ) {}
 
   async startSharing(userId: string, dto: StartLiveLocationDto) {
     const userObjectId = this.toObjectId(userId);

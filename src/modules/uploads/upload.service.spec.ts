@@ -28,7 +28,9 @@ describe('UploadService (MinIO)', () => {
 
   it('uploads image to memories/ prefix and returns public URL + key', async () => {
     const service = new UploadService();
-    const sendMock = jest.fn().mockResolvedValue({});
+    const sendMock = jest
+      .fn<Promise<unknown>, [unknown]>()
+      .mockResolvedValue({});
     (service as unknown as { client: { send: jest.Mock } }).client = {
       send: sendMock,
     };
@@ -52,7 +54,7 @@ describe('UploadService (MinIO)', () => {
   it('creates bucket with public-read policy when HeadBucket fails and supports avatars/chat prefixes', async () => {
     const service = new UploadService();
     const sendMock = jest
-      .fn()
+      .fn<Promise<unknown>, [unknown]>()
       .mockRejectedValueOnce(new Error('NotFound'))
       .mockResolvedValue({});
     (service as unknown as { client: { send: jest.Mock } }).client = {
@@ -73,7 +75,9 @@ describe('UploadService (MinIO)', () => {
       mimetype: 'application/pdf',
     });
 
-    expect(avatarResult.key).toMatch(/^avatars\/\d{4}\/\d{2}\/[0-9a-f-]+\.png$/);
+    expect(avatarResult.key).toMatch(
+      /^avatars\/\d{4}\/\d{2}\/[0-9a-f-]+\.png$/,
+    );
     expect(chatResult.key).toMatch(/^chat\/\d{4}\/\d{2}\/[0-9a-f-]+\.pdf$/);
     expect(sendMock.mock.calls[0][0]).toBeInstanceOf(HeadBucketCommand);
     expect(sendMock.mock.calls[1][0]).toBeInstanceOf(CreateBucketCommand);

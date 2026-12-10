@@ -4,7 +4,6 @@ import {
   NotificationSchema,
   Notification,
 } from './schemas/notification.schema';
-import { Device, DeviceSchema } from '../device/schema/device.schema';
 import { NotificationService } from './notification_service';
 import { DeviceModule } from '../device/device.module';
 import { FirebaseConfigModule } from '../../config/firebase.config';

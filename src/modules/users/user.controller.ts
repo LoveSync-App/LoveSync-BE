@@ -15,7 +15,12 @@ import { UserService } from './user.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { UpdateMeDto } from './dto/update-me.dto';
 import { UploadService } from '../uploads/upload.service';
+import type { UploadedFilePayload } from '../uploads/upload.service';
 import { avatarUploadMulterOptions } from '../uploads/upload.validation';
+
+interface AuthenticatedRequest {
+  user: { id: string };
+}
 
 @UseGuards(JwtAuthGuard)
 @Controller('users')
@@ -27,7 +32,7 @@ export class UserController {
 
   @Get('me')
   @HttpCode(200)
-  async getMe(@Req() req) {
+  async getMe(@Req() req: AuthenticatedRequest) {
     const id = req.user.id;
     const response = await this.userService.getById(id);
     return {
@@ -41,9 +46,9 @@ export class UserController {
   @HttpCode(200)
   @UseInterceptors(FileInterceptor('avatar', avatarUploadMulterOptions))
   async updateMe(
-    @Req() req,
+    @Req() req: AuthenticatedRequest,
     @Body() updateMeDto: UpdateMeDto,
-    @UploadedFile() avatar?: any,
+    @UploadedFile() avatar?: UploadedFilePayload,
   ) {
     const id = req.user.id;
 
@@ -65,7 +70,7 @@ export class UserController {
 
   @Delete('me')
   @HttpCode(200)
-  async deleteMe(@Req() req) {
+  async deleteMe(@Req() req: AuthenticatedRequest) {
     const id = req.user.id;
     const response = await this.userService.deleteMe(id);
     return {

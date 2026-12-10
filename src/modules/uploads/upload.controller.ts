@@ -9,6 +9,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { UploadService } from './upload.service';
+import type { UploadedFilePayload } from './upload.service';
 import {
   attachmentUploadMulterOptions,
   imageUploadMulterOptions,
@@ -21,7 +22,7 @@ export class UploadController {
 
   @Post('image')
   @UseInterceptors(FileInterceptor('image', imageUploadMulterOptions))
-  async uploadImage(@UploadedFile() file: any) {
+  async uploadImage(@UploadedFile() file?: UploadedFilePayload) {
     if (!file) {
       throw new BadRequestException('Image file is required');
     }
@@ -40,7 +41,7 @@ export class UploadController {
 
   @Post('file')
   @UseInterceptors(FileInterceptor('file', attachmentUploadMulterOptions))
-  async uploadFile(@UploadedFile() file: any) {
+  async uploadFile(@UploadedFile() file?: UploadedFilePayload) {
     if (!file) {
       throw new BadRequestException(
         'File is required and must not exceed 3 MB',

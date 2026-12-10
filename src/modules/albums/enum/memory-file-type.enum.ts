@@ -1,4 +1,4 @@
 export enum MemoryFileType {
-    IMAGE = 'IMAGE',
-    VIDEO = 'VIDEO',
+  IMAGE = 'IMAGE',
+  VIDEO = 'VIDEO',
 }

@@ -105,7 +105,9 @@ export class UploadService {
           error instanceof Error ? error.message : String(error)
         }`,
       );
-      throw new InternalServerErrorException('Failed to upload file to storage');
+      throw new InternalServerErrorException(
+        'Failed to upload file to storage',
+      );
     }
   }
 
@@ -120,7 +122,7 @@ export class UploadService {
     client: S3Client,
     config: MinioConfig,
   ): Promise<void> {
-    if (!this.bucketReadyPromise) {
+    if (this.bucketReadyPromise === null) {
       this.bucketReadyPromise = (async () => {
         try {
           await client.send(new HeadBucketCommand({ Bucket: config.bucket }));

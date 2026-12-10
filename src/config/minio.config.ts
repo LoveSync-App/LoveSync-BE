@@ -17,7 +17,8 @@ export interface MinioConfig {
 export function getMinioConfig(): MinioConfig {
   const endpoint = (process.env.MINIO_ENDPOINT || 'localhost').trim();
   const parsedPort = Number(process.env.MINIO_PORT || 9000);
-  const port = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 9000;
+  const port =
+    Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 9000;
   const useSSL =
     String(process.env.MINIO_USE_SSL || 'false').toLowerCase() === 'true';
   const accessKey = (process.env.MINIO_ACCESS_KEY || '').trim();
@@ -45,7 +46,9 @@ export function getMinioConfig(): MinioConfig {
 /**
  * Khởi tạo S3Client tương thích với MinIO (bật forcePathStyle).
  */
-export function createMinioClient(config: MinioConfig = getMinioConfig()): S3Client {
+export function createMinioClient(
+  config: MinioConfig = getMinioConfig(),
+): S3Client {
   if (!config.accessKey || !config.secretKey) {
     throw new Error(
       'MinIO credentials are missing. Please configure MINIO_ACCESS_KEY and MINIO_SECRET_KEY.',

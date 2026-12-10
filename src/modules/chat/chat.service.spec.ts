@@ -18,12 +18,14 @@ describe('ChatService.sendMessage (LSV2-9)', () => {
     const messageId = new Types.ObjectId();
 
     const saveMock = jest.fn().mockResolvedValue(undefined);
-    const MessageModelMock = jest.fn().mockImplementation((payload) => ({
-      ...payload,
-      _id: messageId,
-      save: saveMock,
-      toObject: () => ({ ...payload, _id: messageId }),
-    }));
+    const MessageModelMock = jest
+      .fn()
+      .mockImplementation((payload: Record<string, unknown>) => ({
+        ...payload,
+        _id: messageId,
+        save: saveMock,
+        toObject: () => ({ ...payload, _id: messageId }),
+      }));
 
     const coupleModel = {
       findOne: jest.fn().mockResolvedValue(
@@ -45,9 +47,11 @@ describe('ChatService.sendMessage (LSV2-9)', () => {
       findOne: jest.fn().mockResolvedValue({ token: 'partner-fcm-token' }),
     };
     const userModel = {
-      findById: jest.fn().mockImplementation(async (id: Types.ObjectId) => {
-        if (id.equals(senderId)) return { _id: senderId, name: 'Minh Anh' };
-        return { _id: partnerId, name: 'Tuấn Khang' };
+      findById: jest.fn().mockImplementation((id: Types.ObjectId) => {
+        if (id.equals(senderId)) {
+          return Promise.resolve({ _id: senderId, name: 'Minh Anh' });
+        }
+        return Promise.resolve({ _id: partnerId, name: 'Tuấn Khang' });
       }),
     };
     const chatGateway = {
