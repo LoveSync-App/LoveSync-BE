@@ -12,13 +12,11 @@ import {
   AuthSessionService,
   SessionJwtPayload,
 } from '../auth/auth-session.service';
+import { createCorsOptions } from '../../config/cors.config';
 
 @WebSocketGateway({
   namespace: '/calls',
-  cors: {
-    origin: true,
-    credentials: true,
-  },
+  cors: createCorsOptions(),
 })
 export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
