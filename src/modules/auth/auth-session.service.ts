@@ -193,6 +193,7 @@ export class AuthSessionService {
     userId: string,
     code = DEFAULT_SESSION_REVOKED_PAYLOAD.code,
     message = DEFAULT_SESSION_REVOKED_PAYLOAD.message,
+    options?: { clearDevices?: boolean },
   ) {
     const user = await this.userModel
       .findByIdAndUpdate(
@@ -206,6 +207,12 @@ export class AuthSessionService {
       this.disconnectSessionSockets(userId, user.activeSessionId, {
         code,
         message,
+      });
+    }
+
+    if (options?.clearDevices && Types.ObjectId.isValid(userId)) {
+      await this.deviceModel.deleteMany({
+        user: new Types.ObjectId(userId),
       });
     }
 
