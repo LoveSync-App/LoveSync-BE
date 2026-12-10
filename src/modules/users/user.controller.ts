@@ -15,6 +15,7 @@ import { UserService } from './user.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { UpdateMeDto } from './dto/update-me.dto';
 import { UploadService } from '../uploads/upload.service';
+import { avatarUploadMulterOptions } from '../uploads/upload.validation';
 
 @UseGuards(JwtAuthGuard)
 @Controller('users')
@@ -38,7 +39,7 @@ export class UserController {
 
   @Patch('me')
   @HttpCode(200)
-  @UseInterceptors(FileInterceptor('avatar'))
+  @UseInterceptors(FileInterceptor('avatar', avatarUploadMulterOptions))
   async updateMe(
     @Req() req,
     @Body() updateMeDto: UpdateMeDto,
