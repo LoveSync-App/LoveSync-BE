@@ -25,7 +25,7 @@ export class CalendarReminderService {
     @InjectModel(Device.name)
     private readonly deviceModel: Model<DeviceDocument>,
     private readonly notificationService: NotificationService,
-  ) { }
+  ) {}
 
   @Cron('0 * * * * *', {
     name: 'calendar-reminders',
@@ -111,19 +111,53 @@ export class CalendarReminderService {
           ),
         ),
       );
+
+      const staleDeviceIds = results.flatMap((result, index) => {
+        if (result.status !== 'rejected') {
+          return [];
+        }
+        return this.isUnregisteredTokenError(result.reason)
+          ? [devices[index]._id]
+          : [];
+      });
+      if (staleDeviceIds.length > 0) {
+        await this.deviceModel.deleteMany({ _id: { $in: staleDeviceIds } });
+        this.logger.warn(
+          `Removed ${staleDeviceIds.length} stale FCM device token(s) during calendar reminder delivery`,
+        );
+      }
+
       if (
         results.length > 0 &&
         results.every((result) => result.status === 'rejected')
       ) {
+        if (staleDeviceIds.length === results.length) {
+          // Toàn bộ token đều đã chết và đã được dọn sạch -> không retry vô hạn.
+          await this.completeReminder(event, occurrenceAt);
+          return;
+        }
         throw new Error('All calendar notifications failed');
       }
       await this.completeReminder(event, occurrenceAt);
     } catch (error) {
+      const nextRetryCount = (event.reminderRetryCount ?? 0) + 1;
+      const nextRetryAt = new Date(Date.now() + 5 * 60 * 1000);
+      const maxRetries = 3;
+
+      if (nextRetryCount >= maxRetries || nextRetryAt > occurrenceAt) {
+        this.logger.warn(
+          `Stopping calendar reminder retries for event ${event._id.toString()} after ${nextRetryCount} attempt(s)`,
+        );
+        await this.completeReminder(event, occurrenceAt);
+        return;
+      }
+
       await this.eventModel.updateOne(
         { _id: event._id, reminderClaimedAt: claimedAt },
         {
           $set: {
-            nextReminderAt: new Date(Date.now() + 5 * 60 * 1000),
+            nextReminderAt: nextRetryAt,
+            reminderRetryCount: nextRetryCount,
           },
           $unset: { reminderClaimedAt: 1 },
         },
@@ -157,6 +191,7 @@ export class CalendarReminderService {
         $set: set,
         $unset: {
           reminderClaimedAt: 1,
+          reminderRetryCount: 1,
           ...(!nextSchedule ? { nextReminderAt: 1, nextOccurrenceAt: 1 } : {}),
         },
       },
@@ -187,5 +222,25 @@ export class CalendarReminderService {
       timeZone: 'Asia/Ho_Chi_Minh',
     }).format(occurrenceAt);
     return `${event.title} sẽ diễn ra lúc ${formatted}`;
+  }
+
+  private isUnregisteredTokenError(error: unknown): boolean {
+    if (!error || typeof error !== 'object') {
+      return false;
+    }
+    const err = error as {
+      code?: unknown;
+      errorInfo?: { code?: unknown };
+      message?: unknown;
+    };
+    const code = String(err.code ?? err.errorInfo?.code ?? '');
+    if (
+      code === 'messaging/registration-token-not-registered' ||
+      code === 'messaging/invalid-registration-token'
+    ) {
+      return true;
+    }
+    const message = String(err.message ?? '');
+    return message.includes('registration-token-not-registered');
   }
 }
