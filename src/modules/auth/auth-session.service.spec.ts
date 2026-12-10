@@ -17,6 +17,7 @@ describe('AuthSessionService', () => {
   let deviceModel: {
     findOneAndDelete: jest.Mock;
     deleteOne: jest.Mock;
+    deleteMany: jest.Mock;
   };
   let service: AuthSessionService;
 
@@ -31,6 +32,7 @@ describe('AuthSessionService', () => {
     deviceModel = {
       findOneAndDelete: jest.fn(),
       deleteOne: jest.fn(),
+      deleteMany: jest.fn(),
     };
     service = new AuthSessionService(
       userModel as unknown as Model<User>,
@@ -92,7 +94,7 @@ describe('AuthSessionService', () => {
 
   it('clears and disconnects the current session on logout', async () => {
     userModel.updateOne.mockResolvedValue({ modifiedCount: 1 });
-    deviceModel.findOneAndDelete.mockResolvedValue({});
+    deviceModel.deleteMany.mockResolvedValue({ deletedCount: 1 });
     const disconnect = jest.fn();
     const socket = {
       id: 'socket-2',

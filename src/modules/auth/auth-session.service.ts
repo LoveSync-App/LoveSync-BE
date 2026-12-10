@@ -42,7 +42,7 @@ export class AuthSessionService {
     private readonly userModel: Model<User>,
     @InjectModel(Device.name)
     private readonly deviceModel: Model<DeviceDocument>,
-  ) { }
+  ) {}
 
   async startSession(userId: string) {
     const sessionId = randomUUID();
@@ -174,19 +174,15 @@ export class AuthSessionService {
 
   async logout(userId: string, sessionId: string) {
     const result = await this.userModel.updateOne(
-      { _id: new Types.ObjectId(userId), activeSessionId: sessionId },
+      { _id: userId, activeSessionId: sessionId },
       { $unset: { activeSessionId: 1, refreshTokenHash: 1 } },
     );
     if (result.modifiedCount > 0) {
       this.disconnectSessionSockets(userId, sessionId);
     }
-    // Xóa fcm token của user trong session này
-    const device = await this.deviceModel.findOneAndDelete({
-      user: new Types.ObjectId(userId),
-    });
-
-    if (!device) {
-      await this.deviceModel.deleteOne({
+    // Xóa toàn bộ FCM token của user khi đăng xuất
+    if (Types.ObjectId.isValid(userId)) {
+      await this.deviceModel.deleteMany({
         user: new Types.ObjectId(userId),
       });
     }

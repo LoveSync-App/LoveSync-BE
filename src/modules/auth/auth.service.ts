@@ -10,7 +10,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { InjectModel } from '@nestjs/mongoose';
 import { compare, hash } from 'bcrypt';
-import { createHash, randomInt, randomUUID } from 'crypto';
+import { createHash, randomInt, randomUUID, timingSafeEqual } from 'crypto';
 import { DecodedIdToken } from 'firebase-admin/auth';
 import Redis from 'ioredis';
 import { Model } from 'mongoose';
@@ -195,7 +195,9 @@ export class AuthService {
       throw new UnauthorizedException('User account is inactive');
     }
     if (!user.password) {
-      throw new BadRequestException('Password login is not enabled for this account');
+      throw new BadRequestException(
+        'Password login is not enabled for this account',
+      );
     }
 
     // Verify current password
@@ -273,6 +275,7 @@ export class AuthService {
         'EX',
         expiresInSeconds,
       );
+      await this.redis.del(this.passwordResetOtpAttemptsKey(email));
       await this.redis.set(cooldownKey, '1', 'EX', cooldownSeconds);
       await this.mailService.sendHTMLMail(
         email,
@@ -301,6 +304,7 @@ export class AuthService {
 
     const email = this.normalizeEmail(dto.email);
     const otpKey = this.passwordResetOtpKey(email);
+    const attemptsKey = this.passwordResetOtpAttemptsKey(email);
     const storedValue = await this.redis.get(otpKey);
     if (!storedValue) {
       throw new UnauthorizedException('Invalid or expired OTP');
@@ -308,21 +312,15 @@ export class AuthService {
 
     const storedOtp = this.parseStoredPasswordResetOtp(storedValue);
     const maxAttempts = this.getPasswordResetMaxAttempts();
-    if (storedOtp.hash !== this.hashOtp(email, dto.otp)) {
-      const nextAttempts = storedOtp.attempts + 1;
-      if (nextAttempts >= maxAttempts) {
-        await this.redis.del(otpKey);
-      } else {
+    const candidateHash = this.hashOtp(email, dto.otp);
+    if (!this.hashesMatch(storedOtp.hash, candidateHash)) {
+      const nextAttempts = await this.redis.incr(attemptsKey);
+      if (nextAttempts === 1) {
         const ttl = await this.redis.ttl(otpKey);
-        await this.redis.set(
-          otpKey,
-          JSON.stringify({
-            ...storedOtp,
-            attempts: nextAttempts,
-          }),
-          'EX',
-          Math.max(ttl, 1),
-        );
+        await this.redis.expire(attemptsKey, Math.max(ttl, 1));
+      }
+      if (nextAttempts >= maxAttempts) {
+        await this.redis.del(otpKey, attemptsKey);
       }
       throw new UnauthorizedException('Invalid or expired OTP');
     }
@@ -334,7 +332,7 @@ export class AuthService {
       })
       .select('+password +activeSessionId');
     if (!user) {
-      await this.redis.del(otpKey);
+      await this.redis.del(otpKey, attemptsKey);
       throw new UnauthorizedException('Invalid or expired OTP');
     }
 
@@ -344,7 +342,11 @@ export class AuthService {
       user.authProviders.push(AuthProvider.PASSWORD);
     }
     await user.save();
-    await this.redis.del(otpKey, this.passwordResetCooldownKey(email));
+    await this.redis.del(
+      otpKey,
+      attemptsKey,
+      this.passwordResetCooldownKey(email),
+    );
     await this.authSessionService.revokeUserSessions(
       user._id.toString(),
       'PASSWORD_RESET',
@@ -449,8 +451,24 @@ export class AuthService {
     return `auth:password-reset:otp:${email}`;
   }
 
+  private passwordResetOtpAttemptsKey(email: string) {
+    return `auth:password-reset:attempts:${email}`;
+  }
+
   private passwordResetCooldownKey(email: string) {
     return `auth:password-reset:cooldown:${email}`;
+  }
+
+  private hashesMatch(expectedHex: string, actualHex: string): boolean {
+    const expectedBuffer = Buffer.from(expectedHex, 'hex');
+    const actualBuffer = Buffer.from(actualHex, 'hex');
+    if (
+      expectedBuffer.length === 0 ||
+      expectedBuffer.length !== actualBuffer.length
+    ) {
+      return false;
+    }
+    return timingSafeEqual(expectedBuffer, actualBuffer);
   }
 
   private parseStoredPasswordResetOtp(value: string): {
