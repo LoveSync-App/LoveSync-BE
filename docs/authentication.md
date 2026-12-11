@@ -461,3 +461,17 @@ Việc xác thực Session vẫn hoạt động chính xác vì Session ID đang
 Tuy nhiên, việc ngắt kết nối Socket ngay lập tức chỉ có hiệu lực trong cùng một tiến trình (process).
 
 Khi triển khai nhiều backend instance, nên sử dụng một **Socket.IO adapter hoặc registry dùng chung** (ví dụ Redis) để sự kiện thu hồi phiên (`session revoke`) có thể được gửi đến các Socket đang kết nối ở những instance khác.
+
+
+---
+
+## V2 Update — Email OTP Verification Before Registration
+
+Để tránh spam tài khoản bằng email ảo, quy trình đăng ký yêu cầu xác thực OTP 6 chữ số trước khi tạo bản ghi `User`:
+
+1. **`POST /api/auth/register/otp`** (`200 OK`)
+   - Body: `{ "email": "user@example.com", "name": "Tên hiển thị" }`
+   - Trả `409 Conflict` ngay nếu email đã tồn tại; áp dụng cooldown 60s trên Redis (`auth:register-otp:cooldown:<email>`), lưu OTP băm SHA-256 (TTL 5 phút, tối đa 5 lần nhập sai) và gửi email qua template `otp.hbs`.
+2. **`POST /api/auth/register`** (`201 Created`)
+   - Body bắt buộc thêm trường `otp` (6 chữ số): `{ "name", "email", "password", "passwordConfirm", "otp" }`.
+   - Chỉ tạo `User` sau khi xác thực OTP khớp (`timingSafeEqual`), sau đó xóa các khóa OTP trong Redis.

@@ -247,3 +247,12 @@ Room Token được giới hạn theo:
 * Microphone.
 * Camera.
 * Chia sẻ màn hình.
+
+
+---
+
+## V2 Update — High-Priority `data`-only FCM for Lock-Screen CallKit
+
+- Để điện thoại đổ chuông native (`flutter_callkit_incoming`) khi tắt màn hình hoặc đóng app, `CallService` gửi FCM dạng **`data`-only** (`NotificationService.sendDataMessage`, `android.priority = 'high'`, `apns.aps.content-available = 1`, không gắn trường `notification` cố định):
+  - Cuộc gọi đến: `{ type: "incoming_call", callId, callType, callerId, callerName, callerAvatar, coupleId }`
+  - Hủy cuộc gọi trước khi nghe: `{ type: "call_cancelled", callId }` để tự tắt màn hình đổ chuông trên máy người nhận.

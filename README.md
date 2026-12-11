@@ -101,6 +101,7 @@ npm run test:cov  # Test coverage
 ## Tài liệu API
 
 - [Authentication](docs/authentication.md)
+- [Discovery & AI Matching (V2)](docs/discovery-ai-matching.md)
 - [Calendar events](docs/calendar-events.md)
 - [Chat timeline](docs/chat-timeline.md)
 - [E2EE messaging](docs/e2ee-messaging.md)

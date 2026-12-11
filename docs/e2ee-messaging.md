@@ -319,3 +319,12 @@ Các dữ liệu sau **chưa được mã hóa**:
 - các sự kiện hệ thống khác.
 
 Các tin nhắn cũ đã được lưu ở dạng bản rõ sẽ **không được tự động chuyển đổi sang E2EE**.
+
+
+---
+
+## V2 Update — `data`-only FCM for On-Device Local E2EE Decryption
+
+- Khi gửi tin nhắn đã mã hóa E2EE (`encryption != null`), `ChatService` gửi FCM dạng **`data`-only** (`priority: 'high'`) chứa:
+  `{ type: "e2ee_chat_message", messageId, senderId, senderName, fallbackBody, encryptionJson }` *(nếu `encryptionJson <= 3200 bytes`)*.
+- Server vẫn hoàn toàn **không đọc được nội dung gốc**; thiết bị nhận dùng `firebaseMessagingBackgroundHandler` đọc Private Key trong `FlutterSecureStorage`, giải mã cục bộ RSA-2048 + AES-256-GCM và hiển thị nội dung tin nhắn lên `flutter_local_notifications` (fallback về `fallbackBody` nếu thiếu khóa).
