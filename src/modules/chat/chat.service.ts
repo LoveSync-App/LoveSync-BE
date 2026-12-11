@@ -155,11 +155,30 @@ export class ChatService {
       if (fcmToken) {
         const sender = await this.userModel.findById(senderObjectId);
         const senderName = sender?.name?.trim() || 'Người ấy';
-        await this.notificationService.sendNotification(
-          fcmToken,
-          'LoveSync',
-          `${senderName} vừa gửi tin nhắn cho bạn`,
-        );
+        if (encryption) {
+          const encryptionJson = JSON.stringify(encryption);
+          const dataPayload: Record<string, string> = {
+            type: 'e2ee_chat_message',
+            messageId: message._id.toString(),
+            senderId,
+            senderName,
+            fallbackBody: `${senderName} vừa gửi tin nhắn cho bạn`,
+          };
+          if (Buffer.byteLength(encryptionJson, 'utf8') <= 3200) {
+            dataPayload.encryptionJson = encryptionJson;
+          }
+          await this.notificationService.sendDataMessage(
+            fcmToken,
+            dataPayload,
+            86_400_000,
+          );
+        } else {
+          await this.notificationService.sendNotification(
+            fcmToken,
+            'LoveSync',
+            `${senderName} vừa gửi tin nhắn cho bạn`,
+          );
+        }
       }
     } catch (error) {
       this.logger.warn(
