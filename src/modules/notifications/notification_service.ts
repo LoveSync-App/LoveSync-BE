@@ -37,4 +37,35 @@ export class NotificationService {
     });
     return response;
   }
+
+  /**
+   * High-priority data-only FCM message (no top-level `notification` block) so Android/iOS
+   * always invokes the app's background handler even when the screen is locked or app is killed
+   * (used for CallKit incoming calls and local E2EE message decryption).
+   */
+  async sendDataMessage(
+    token: string,
+    data: Record<string, string>,
+    ttlMs = 45_000,
+  ) {
+    const messaging = getMessaging(this.firebaseApp);
+    return messaging.send({
+      token,
+      data,
+      android: {
+        priority: 'high',
+        ttl: ttlMs,
+      },
+      apns: {
+        headers: {
+          'apns-priority': '10',
+        },
+        payload: {
+          aps: {
+            'content-available': 1,
+          },
+        },
+      },
+    });
+  }
 }

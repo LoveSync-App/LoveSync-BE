@@ -22,7 +22,7 @@ import { join } from 'path';
           from: config.get<string>('MAIL_FROM'),
         },
         template: {
-          dir: join(process.cwd(), 'src/modules/mail/templates'),
+          dir: join(__dirname, '../modules/mail/templates'),
           adapter: new HandlebarsAdapter(),
           options: {
             strict: true,

@@ -10,7 +10,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { InjectModel } from '@nestjs/mongoose';
 import { compare, hash } from 'bcrypt';
-import { createHash, randomInt, randomUUID } from 'crypto';
+import { createHash, randomInt, randomUUID, timingSafeEqual } from 'crypto';
 import { DecodedIdToken } from 'firebase-admin/auth';
 import Redis from 'ioredis';
 import { Model } from 'mongoose';
@@ -23,6 +23,7 @@ import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { GoogleLoginDto } from './dto/google-login.dto';
 import { LoginRequestDto } from './dto/login-request.dto';
 import { LoginRegisterDto } from './dto/login-register.dto';
+import { RequestRegisterOtpDto } from './dto/request-register-otp.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { SetPasswordDto } from './dto/set-password.dto';
@@ -134,19 +135,91 @@ export class AuthService {
     return this.issueLoginResponse(user, AuthProvider.GOOGLE);
   }
 
+  async requestRegisterOtp(dto: RequestRegisterOtpDto) {
+    const email = this.normalizeEmail(dto.email);
+    const existingUser = await this.userModel
+      .findOne({ email })
+      .select('_id')
+      .lean();
+    if (existingUser) {
+      throw new ConflictException('Email already exists');
+    }
+
+    const expiresInSeconds = this.getPasswordResetOtpTtlSeconds();
+    const cooldownSeconds = this.getPasswordResetCooldownSeconds();
+    const cooldownKey = this.registerOtpCooldownKey(email);
+    if (await this.redis.exists(cooldownKey)) {
+      throw new BadRequestException(
+        'Vui lòng chờ một lát trước khi gửi lại mã OTP',
+      );
+    }
+
+    const otp = this.generateOtp();
+    await this.redis.set(
+      this.registerOtpKey(email),
+      JSON.stringify({
+        hash: this.hashOtp(email, otp),
+        attempts: 0,
+      }),
+      'EX',
+      expiresInSeconds,
+    );
+    await this.redis.del(this.registerOtpAttemptsKey(email));
+    await this.redis.set(cooldownKey, '1', 'EX', cooldownSeconds);
+
+    await this.mailService.sendHTMLMail(
+      email,
+      'Mã OTP xác nhận đăng ký tài khoản LoveSync',
+      'otp',
+      {
+        name: dto.name?.trim() || 'bạn',
+        otp,
+        expiresIn: this.formatSecondsForEmail(expiresInSeconds),
+      },
+    );
+
+    return {
+      sent: true,
+      expiresInSeconds,
+    };
+  }
+
   async register(dto: LoginRegisterDto) {
     if (dto.password !== dto.passwordConfirm) {
       throw new BadRequestException(
         'Password and password confirm do not match',
       );
     }
-    const email = dto.email.trim().toLowerCase();
+    const email = this.normalizeEmail(dto.email);
     const existingUser = await this.userModel
       .findOne({ email })
       .select('+password');
     if (existingUser) {
       throw new ConflictException('Email already exists');
     }
+
+    const otpKey = this.registerOtpKey(email);
+    const attemptsKey = this.registerOtpAttemptsKey(email);
+    const storedValue = await this.redis.get(otpKey);
+    if (!storedValue) {
+      throw new UnauthorizedException('Invalid or expired OTP');
+    }
+
+    const storedOtp = this.parseStoredPasswordResetOtp(storedValue);
+    const maxAttempts = this.getPasswordResetMaxAttempts();
+    const candidateHash = this.hashOtp(email, dto.otp.trim());
+    if (!this.hashesMatch(storedOtp.hash, candidateHash)) {
+      const nextAttempts = await this.redis.incr(attemptsKey);
+      if (nextAttempts === 1) {
+        const ttl = await this.redis.ttl(otpKey);
+        await this.redis.expire(attemptsKey, Math.max(ttl, 1));
+      }
+      if (nextAttempts >= maxAttempts) {
+        await this.redis.del(otpKey, attemptsKey);
+      }
+      throw new UnauthorizedException('Invalid or expired OTP');
+    }
+
     const hashedPassword = await hash(dto.password, 10);
 
     const user = await this.userModel.create({
@@ -157,6 +230,13 @@ export class AuthService {
       avatar:
         'https://i.pinimg.com/550x/0a/2f/68/0a2f68448ab64c7fb67e75ef410de163.jpg',
     });
+
+    await this.redis.del(
+      otpKey,
+      attemptsKey,
+      this.registerOtpCooldownKey(email),
+    );
+
     return this.toUserResponse(user);
   }
 
@@ -195,7 +275,9 @@ export class AuthService {
       throw new UnauthorizedException('User account is inactive');
     }
     if (!user.password) {
-      throw new BadRequestException('Password login is not enabled for this account');
+      throw new BadRequestException(
+        'Password login is not enabled for this account',
+      );
     }
 
     // Verify current password
@@ -273,6 +355,7 @@ export class AuthService {
         'EX',
         expiresInSeconds,
       );
+      await this.redis.del(this.passwordResetOtpAttemptsKey(email));
       await this.redis.set(cooldownKey, '1', 'EX', cooldownSeconds);
       await this.mailService.sendHTMLMail(
         email,
@@ -301,6 +384,7 @@ export class AuthService {
 
     const email = this.normalizeEmail(dto.email);
     const otpKey = this.passwordResetOtpKey(email);
+    const attemptsKey = this.passwordResetOtpAttemptsKey(email);
     const storedValue = await this.redis.get(otpKey);
     if (!storedValue) {
       throw new UnauthorizedException('Invalid or expired OTP');
@@ -308,21 +392,15 @@ export class AuthService {
 
     const storedOtp = this.parseStoredPasswordResetOtp(storedValue);
     const maxAttempts = this.getPasswordResetMaxAttempts();
-    if (storedOtp.hash !== this.hashOtp(email, dto.otp)) {
-      const nextAttempts = storedOtp.attempts + 1;
-      if (nextAttempts >= maxAttempts) {
-        await this.redis.del(otpKey);
-      } else {
+    const candidateHash = this.hashOtp(email, dto.otp);
+    if (!this.hashesMatch(storedOtp.hash, candidateHash)) {
+      const nextAttempts = await this.redis.incr(attemptsKey);
+      if (nextAttempts === 1) {
         const ttl = await this.redis.ttl(otpKey);
-        await this.redis.set(
-          otpKey,
-          JSON.stringify({
-            ...storedOtp,
-            attempts: nextAttempts,
-          }),
-          'EX',
-          Math.max(ttl, 1),
-        );
+        await this.redis.expire(attemptsKey, Math.max(ttl, 1));
+      }
+      if (nextAttempts >= maxAttempts) {
+        await this.redis.del(otpKey, attemptsKey);
       }
       throw new UnauthorizedException('Invalid or expired OTP');
     }
@@ -334,7 +412,7 @@ export class AuthService {
       })
       .select('+password +activeSessionId');
     if (!user) {
-      await this.redis.del(otpKey);
+      await this.redis.del(otpKey, attemptsKey);
       throw new UnauthorizedException('Invalid or expired OTP');
     }
 
@@ -344,7 +422,11 @@ export class AuthService {
       user.authProviders.push(AuthProvider.PASSWORD);
     }
     await user.save();
-    await this.redis.del(otpKey, this.passwordResetCooldownKey(email));
+    await this.redis.del(
+      otpKey,
+      attemptsKey,
+      this.passwordResetCooldownKey(email),
+    );
     await this.authSessionService.revokeUserSessions(
       user._id.toString(),
       'PASSWORD_RESET',
@@ -449,8 +531,24 @@ export class AuthService {
     return `auth:password-reset:otp:${email}`;
   }
 
+  private passwordResetOtpAttemptsKey(email: string) {
+    return `auth:password-reset:attempts:${email}`;
+  }
+
   private passwordResetCooldownKey(email: string) {
     return `auth:password-reset:cooldown:${email}`;
+  }
+
+  private hashesMatch(expectedHex: string, actualHex: string): boolean {
+    const expectedBuffer = Buffer.from(expectedHex, 'hex');
+    const actualBuffer = Buffer.from(actualHex, 'hex');
+    if (
+      expectedBuffer.length === 0 ||
+      expectedBuffer.length !== actualBuffer.length
+    ) {
+      return false;
+    }
+    return timingSafeEqual(expectedBuffer, actualBuffer);
   }
 
   private parseStoredPasswordResetOtp(value: string): {
@@ -522,6 +620,18 @@ export class AuthService {
       'code' in error &&
       (error as { code?: unknown }).code === 11000
     );
+  }
+
+  private registerOtpKey(email: string) {
+    return `auth:register-otp:${email}`;
+  }
+
+  private registerOtpAttemptsKey(email: string) {
+    return `auth:register-otp:attempts:${email}`;
+  }
+
+  private registerOtpCooldownKey(email: string) {
+    return `auth:register-otp:cooldown:${email}`;
   }
 
   private getOptionalString(source: object, key: string): string | undefined {

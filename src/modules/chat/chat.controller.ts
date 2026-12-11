@@ -26,9 +26,7 @@ export class ChatController {
     @Body() body: SendMessageDto,
   ) {
     const userId = req.user.id;
-    this.logger.log(
-      `Received send-message request from userId: ${userId} with message: ${body.message}`,
-    );
+    this.logger.log(`Received send-message request from userId: ${userId}`);
 
     return this.chatService.sendMessage(userId, body);
   }

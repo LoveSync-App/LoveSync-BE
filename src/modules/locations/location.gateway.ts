@@ -23,6 +23,7 @@ import {
   AuthSessionService,
   SessionJwtPayload,
 } from '../auth/auth-session.service';
+import { createCorsOptions } from '../../config/cors.config';
 
 type LocationUpdateAck = (response: {
   ok: boolean;
@@ -33,10 +34,7 @@ type LocationUpdateAck = (response: {
 
 @WebSocketGateway({
   namespace: '/locations',
-  cors: {
-    origin: true,
-    credentials: true,
-  },
+  cors: createCorsOptions(),
 })
 export class LocationGateway
   implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect
@@ -102,6 +100,12 @@ export class LocationGateway
         userId,
         `locations:${client.id}`,
       );
+      const stillConnected = Array.from(this.socketUsers.values()).includes(
+        userId,
+      );
+      if (!stillConnected) {
+        this.lastUpdateAtByUser.delete(userId);
+      }
     }
   }
 

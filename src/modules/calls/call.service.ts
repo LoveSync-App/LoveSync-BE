@@ -61,7 +61,7 @@ export class CallService {
     private readonly notificationService: NotificationService,
     private readonly callGateway: CallGateway,
     private readonly chatService: ChatService,
-  ) { }
+  ) {}
 
   async create(userId: string, dto: CreateCallDto) {
     const callerId = this.toObjectId(userId);
@@ -148,7 +148,12 @@ export class CallService {
       'call:ringing',
       callPayload,
     );
-    void this.sendIncomingCallNotification(calleeId, caller.name, call);
+    void this.sendIncomingCallNotification(
+      calleeId,
+      caller.name,
+      caller.avatar || '',
+      call,
+    );
 
     return this.withConnection(callPayload, token, call.type);
   }
@@ -201,13 +206,28 @@ export class CallService {
   }
 
   async cancel(userId: string, callId: string) {
-    return this.finishRingingCall(
+    const result = await this.finishRingingCall(
       userId,
       callId,
       'caller',
       CallStatus.CANCELED,
       'call:canceled',
     );
+    const rawCallee = result?.callee as
+      | { _id?: Types.ObjectId | string }
+      | string
+      | undefined;
+    const rawCalleeId =
+      typeof rawCallee === 'string'
+        ? rawCallee
+        : (rawCallee?._id?.toString() ?? '');
+    const calleeId = Types.ObjectId.isValid(rawCalleeId)
+      ? new Types.ObjectId(rawCalleeId)
+      : null;
+    if (calleeId) {
+      void this.sendCallDismissNotification(calleeId, callId, 'call_cancelled');
+    }
+    return result;
   }
 
   async end(userId: string, callId: string) {
@@ -409,29 +429,69 @@ export class CallService {
       event.event === 'participant_connection_aborted' ||
       event.event === 'room_finished'
     ) {
-      const call = await this.callModel.findOne({
-        roomName,
-        status: { $in: ACTIVE_CALL_STATUSES },
-        lastWebhookEventId: { $ne: event.id },
-      });
+      const parsedCreatedAt = Number(event.createdAt);
+      const endedAt =
+        Number.isFinite(parsedCreatedAt) && parsedCreatedAt > 0
+          ? new Date(parsedCreatedAt * 1000)
+          : new Date();
 
-      if (call) {
-        const endedAt = new Date(Number(event.createdAt) * 1000);
-        const status =
-          call.status === CallStatus.ONGOING
-            ? CallStatus.ENDED
-            : CallStatus.MISSED;
-        call.status = status;
-        call.active = false;
-        call.endedAt = endedAt;
-        call.durationSeconds = this.calculateDuration(call.answeredAt, endedAt);
-        call.lastWebhookEventId = event.id;
-        await call.save();
-        await this.syncCallTimeline(call);
+      let updatedCall = await this.callModel.findOneAndUpdate(
+        {
+          roomName,
+          status: CallStatus.ONGOING,
+          lastWebhookEventId: { $ne: event.id },
+        },
+        {
+          $set: {
+            status: CallStatus.ENDED,
+            active: false,
+            endedAt,
+            lastWebhookEventId: event.id,
+          },
+        },
+        { returnDocument: 'after' },
+      );
+
+      if (updatedCall) {
+        const durationSeconds = this.calculateDuration(
+          updatedCall.answeredAt,
+          endedAt,
+        );
+        if (updatedCall.durationSeconds !== durationSeconds) {
+          await this.callModel.updateOne(
+            { _id: updatedCall._id },
+            { $set: { durationSeconds } },
+          );
+          updatedCall.durationSeconds = durationSeconds;
+        }
+      } else {
+        updatedCall = await this.callModel.findOneAndUpdate(
+          {
+            roomName,
+            status: CallStatus.RINGING,
+            lastWebhookEventId: { $ne: event.id },
+          },
+          {
+            $set: {
+              status: CallStatus.MISSED,
+              active: false,
+              endedAt,
+              durationSeconds: 0,
+              lastWebhookEventId: event.id,
+            },
+          },
+          { returnDocument: 'after' },
+        );
+      }
+
+      if (updatedCall) {
+        await this.syncCallTimeline(updatedCall);
         this.emitToParticipants(
-          call,
-          status === CallStatus.ENDED ? 'call:ended' : 'call:missed',
-          call.toObject(),
+          updatedCall,
+          updatedCall.status === CallStatus.ENDED
+            ? 'call:ended'
+            : 'call:missed',
+          updatedCall.toObject(),
         );
       }
     }
@@ -560,32 +620,44 @@ export class CallService {
 
   private async expireStaleRingingCalls() {
     const expiredBefore = new Date(Date.now() - this.ringTimeoutSeconds * 1000);
-    const staleCalls = await this.callModel.find({
-      status: CallStatus.RINGING,
-      createdAt: { $lte: expiredBefore },
-    });
+    const staleCalls = await this.callModel
+      .find({
+        status: CallStatus.RINGING,
+        createdAt: { $lte: expiredBefore },
+      })
+      .select('_id')
+      .lean();
     if (staleCalls.length === 0) {
       return;
     }
 
     const endedAt = new Date();
-    await this.callModel.updateMany(
-      { _id: { $in: staleCalls.map((call) => call._id) } },
-      {
-        $set: {
-          status: CallStatus.MISSED,
-          active: false,
-          endedAt,
+    for (const candidate of staleCalls) {
+      const expiredCall = await this.callModel.findOneAndUpdate(
+        {
+          _id: candidate._id,
+          status: CallStatus.RINGING,
+          createdAt: { $lte: expiredBefore },
         },
-      },
-    );
-    for (const call of staleCalls) {
-      call.status = CallStatus.MISSED;
-      call.active = false;
-      call.endedAt = endedAt;
-      await this.syncCallTimeline(call);
-      this.emitToParticipants(call, 'call:missed', call.toObject());
-      void this.deleteLiveKitRoom(call.roomName);
+        {
+          $set: {
+            status: CallStatus.MISSED,
+            active: false,
+            endedAt,
+          },
+        },
+        { returnDocument: 'after' },
+      );
+      if (!expiredCall) {
+        continue;
+      }
+      await this.syncCallTimeline(expiredCall);
+      this.emitToParticipants(
+        expiredCall,
+        'call:missed',
+        expiredCall.toObject(),
+      );
+      void this.deleteLiveKitRoom(expiredCall.roomName);
     }
   }
 
@@ -601,6 +673,7 @@ export class CallService {
   private async sendIncomingCallNotification(
     calleeId: Types.ObjectId,
     callerName: string,
+    callerAvatar: string,
     call: CallDocument,
   ) {
     try {
@@ -608,21 +681,36 @@ export class CallService {
       if (!device?.token) {
         return;
       }
-      await this.notificationService.sendNotification(
-        device.token,
-        call.type === CallType.VIDEO ? 'Cuộc gọi video đến' : 'Cuộc gọi đến',
-        call.type === CallType.VIDEO
-          ? `${callerName} đang gọi video cho bạn`
-          : `${callerName} đang gọi cho bạn`,
-        {
-          type: 'incoming_call',
-          callId: call._id.toString(),
-          callType: call.type,
-          callerId: call.caller.toString(),
-        },
-      );
+      await this.notificationService.sendDataMessage(device.token, {
+        type: 'incoming_call',
+        callId: call._id.toString(),
+        callType: call.type,
+        callerId: call.caller.toString(),
+        callerName: callerName || 'Người ấy',
+        callerAvatar: callerAvatar || '',
+        coupleId: call.couple.toString(),
+      });
     } catch (error) {
       this.logger.warn(`Could not send incoming call notification: ${error}`);
+    }
+  }
+
+  private async sendCallDismissNotification(
+    targetUserId: Types.ObjectId,
+    callId: string,
+    type: 'call_cancelled' | 'call_ended',
+  ) {
+    try {
+      const device = await this.deviceModel
+        .findOne({ user: targetUserId })
+        .lean();
+      if (!device?.token) return;
+      await this.notificationService.sendDataMessage(device.token, {
+        type,
+        callId,
+      });
+    } catch (error) {
+      this.logger.warn(`Could not send call dismiss notification: ${error}`);
     }
   }
 

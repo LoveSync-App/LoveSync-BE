@@ -4,8 +4,6 @@ import {
   NotificationSchema,
   Notification,
 } from './schemas/notification.schema';
-import { Device, DeviceSchema } from '../device/schema/device.schema';
-import { NotificationController } from './notification.controller';
 import { NotificationService } from './notification_service';
 import { DeviceModule } from '../device/device.module';
 import { FirebaseConfigModule } from '../../config/firebase.config';
@@ -25,7 +23,7 @@ import { FirebaseConfigModule } from '../../config/firebase.config';
     // MongooseModule
     NotificationService,
   ],
-  controllers: [NotificationController],
+  controllers: [],
   providers: [NotificationService],
 })
 export class NotificationModule {}

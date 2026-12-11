@@ -13,7 +13,7 @@ export class User {
   @Prop({
     sparse: true,
     trim: true,
-    default: " ",
+    default: ' ',
   })
   phone?: string;
 

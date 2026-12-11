@@ -124,7 +124,7 @@ export class CoupleService {
       .findOne({ user: partner._id })
       .then((device) => {
         if (device && device.token) {
-          this.notificationService.sendNotification(
+          void this.notificationService.sendNotification(
             device.token,
             'Ghép cặp đôi',
             `${user.name} đã gửi lời mời ghép cặp với bạn!`,
@@ -158,6 +158,9 @@ export class CoupleService {
   }
 
   public async rejectInvitation(invitationId: string, userId: string) {
+    if (!Types.ObjectId.isValid(invitationId)) {
+      throw new BadRequestException('Invalid invitation id');
+    }
     const invitation = await this.invitationModel.findById(invitationId);
     if (!invitation) {
       throw new NotFoundException('Invitation not found');
@@ -167,12 +170,18 @@ export class CoupleService {
         'You are not the receiver of this invitation',
       );
     }
+    if (invitation.status !== InvitationStatus.PENDING) {
+      throw new BadRequestException('Invitation is no longer pending');
+    }
     invitation.status = InvitationStatus.REJECTED;
     await invitation.save();
     return invitation;
   }
 
   public async acceptInvitation(invitationId: string, userId: string) {
+    if (!Types.ObjectId.isValid(invitationId)) {
+      throw new BadRequestException('Invalid invitation id');
+    }
     const session = await this.connection.startSession();
     session.startTransaction();
 
@@ -206,8 +215,11 @@ export class CoupleService {
         .session(session);
 
       if (existingCouple) {
-        invitation.status = InvitationStatus.REJECTED;
-        await invitation.save({ session });
+        await session.abortTransaction();
+        await this.invitationModel.updateOne(
+          { _id: invitation._id, status: InvitationStatus.PENDING },
+          { $set: { status: InvitationStatus.REJECTED } },
+        );
         throw new ConflictException(
           'Either you or your partner is already in an active couple',
         );
@@ -256,7 +268,7 @@ export class CoupleService {
         // Simply delete the broken period and reactivate the relationship with same start date
         await this.couplePeriodModel.deleteOne(
           { _id: brokenPeriodToday._id },
-          { session }
+          { session },
         );
 
         // Create new period with original start_date
@@ -311,10 +323,12 @@ export class CoupleService {
       await session.commitTransaction();
       return couple;
     } catch (error) {
-      await session.abortTransaction();
+      if (session.inTransaction()) {
+        await session.abortTransaction();
+      }
       throw error;
     } finally {
-      session.endSession();
+      await session.endSession();
     }
   }
 
@@ -355,9 +369,7 @@ export class CoupleService {
     for (const period of periods) {
       const startDate = new Date(period.start_date);
       const endDate = new Date(
-        period.status === CoupleStatus.BROKEN_UP
-          ? period.end_date
-          : today,
+        period.status === CoupleStatus.BROKEN_UP ? period.end_date : today,
       );
 
       // Skip BROKEN_UP periods that were broken on the same day they started
@@ -525,8 +537,8 @@ export class CoupleService {
         $or: [{ user_1: userObjectId }, { user_2: userObjectId }],
         status: CoupleStatus.ACTIVE,
       })
-      .populate('user_1', 'name email avatar')
-      .populate('user_2', 'name email avatar');
+      .populate('user_1', 'name email phone avatar')
+      .populate('user_2', 'name email phone avatar');
 
     if (!couple) {
       throw new NotFoundException('Couple not found');
@@ -552,5 +564,83 @@ export class CoupleService {
       partnerEmail: partner.email,
       partnerPhone: partner.phone,
     };
+  }
+
+  /**
+   * Reusable transactional helper to activate an official Couple pair
+   * (used by Discovery Match -> Couple Upgrade).
+   */
+  public async activateCouplePairInSession(
+    user1Id: Types.ObjectId,
+    user2Id: Types.ObjectId,
+    actorId: Types.ObjectId,
+    session: ClientSession,
+  ): Promise<CoupleDocument> {
+    const existingActive = await this.coupleModel
+      .findOne({
+        $or: [
+          { user_1: user1Id },
+          { user_2: user1Id },
+          { user_1: user2Id },
+          { user_2: user2Id },
+        ],
+        status: CoupleStatus.ACTIVE,
+      })
+      .session(session);
+
+    if (existingActive) {
+      throw new ConflictException(
+        'Either you or your partner is already in an active couple',
+      );
+    }
+
+    let couple = await this.coupleModel
+      .findOne({
+        $or: [
+          { user_1: user1Id, user_2: user2Id },
+          { user_1: user2Id, user_2: user1Id },
+        ],
+      })
+      .session(session);
+
+    if (couple) {
+      couple.status = CoupleStatus.ACTIVE;
+      await couple.save({ session });
+    } else {
+      couple = new this.coupleModel({
+        user_1: user1Id,
+        user_2: user2Id,
+        status: CoupleStatus.ACTIVE,
+      });
+      await couple.save({ session });
+    }
+
+    const startDate = new Date();
+    const period = new this.couplePeriodModel({
+      start_date: startDate,
+      end_date: startDate,
+      couple: couple._id,
+      status: CoupleStatus.ACTIVE,
+    });
+    await period.save({ session });
+
+    await this.syncAnniversaryEvent(couple._id, actorId, startDate, session);
+
+    await this.invitationModel
+      .updateMany(
+        {
+          $or: [
+            { sender: user1Id },
+            { receiver: user1Id },
+            { sender: user2Id },
+            { receiver: user2Id },
+          ],
+          status: InvitationStatus.PENDING,
+        },
+        { $set: { status: InvitationStatus.REJECTED } },
+      )
+      .session(session);
+
+    return couple;
   }
 }

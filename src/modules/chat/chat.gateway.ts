@@ -22,14 +22,11 @@ import {
   AuthSessionService,
   SessionJwtPayload,
 } from '../auth/auth-session.service';
+import { createCorsOptions } from '../../config/cors.config';
 
 @WebSocketGateway({
   namespace: '/chat',
-  cors: {
-    origin: true,
-    methods: ['GET', 'POST'],
-    credentials: false,
-  },
+  cors: createCorsOptions({ methods: ['GET', 'POST'] }),
 })
 export class ChatGateway
   implements OnGatewayConnection, OnGatewayDisconnect, OnModuleDestroy

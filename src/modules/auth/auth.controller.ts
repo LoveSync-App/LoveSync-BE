@@ -17,6 +17,7 @@ import { ChangePasswordDto } from './dto/change-password.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
+import { RequestRegisterOtpDto } from './dto/request-register-otp.dto';
 
 @Controller('auth')
 export class AuthController {
@@ -73,6 +74,17 @@ export class AuthController {
   @HttpCode(200)
   async resetPassword(@Body() dto: ResetPasswordDto) {
     const response = await this.authService.resetPassword(dto);
+    return {
+      success: true,
+      statusCode: 200,
+      data: response,
+    };
+  }
+
+  @Post('register/otp')
+  @HttpCode(200)
+  async requestRegisterOtp(@Body() dto: RequestRegisterOtpDto) {
+    const response = await this.authService.requestRegisterOtp(dto);
     return {
       success: true,
       statusCode: 200,

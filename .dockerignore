@@ -1,0 +1,13 @@
+node_modules
+dist
+coverage
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+.agent
+.vscode
+docs
+*.log
+npm-debug.log*

@@ -77,6 +77,9 @@ export class CalendarEvent {
   @Prop({ type: Date })
   reminderClaimedAt?: Date;
 
+  @Prop({ type: Number, default: 0 })
+  reminderRetryCount?: number;
+
   @Prop({ type: Date })
   lastReminderSentAt?: Date;
 
