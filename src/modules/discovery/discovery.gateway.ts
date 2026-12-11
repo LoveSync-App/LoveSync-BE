@@ -63,8 +63,11 @@ export class DiscoveryGateway
   }
 
   handleDisconnect(client: Socket) {
+    const userId = this.socketUsers.get(client.id);
     this.socketUsers.delete(client.id);
-    this.authSessionService.unregisterSocket(client.id);
+    if (userId) {
+      this.authSessionService.unregisterSocket(userId, client);
+    }
   }
 
   @SubscribeMessage('match:join')
