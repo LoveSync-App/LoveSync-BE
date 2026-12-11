@@ -31,7 +31,9 @@ Backend API, Realtime Socket.IO & AI Matchmaking service cho **LoveSync V2** —
 
 ---
 
-## Kiến trúc hệ thống
+## Kiến trúc & Luồng hoạt động
+
+### 1. Kiến trúc tổng quan
 
 ```mermaid
 flowchart LR
@@ -43,6 +45,47 @@ flowchart LR
     BE --> AI["OpenAI-Compatible AI"]
     BE --> LiveKit["LiveKit Cloud (WebRTC)"]
     BE --> FCM["Firebase FCM & SMTP"]
+```
+
+### 2. Hành trình người dùng (Single → AI Match → Couple)
+
+```mermaid
+flowchart LR
+    Reg["Đăng ký Email OTP"] --> Quiz["Hồ sơ & Quiz AI"]
+    Quiz --> Swipe["Swipe & Chấm % Hợp gu"]
+    Swipe --> Match["Match Chat & AI Icebreakers"]
+    Match -->|"MongoDB Transaction"| Couple["Không gian Cặp đôi (E2EE, Call, Album, Map)"]
+```
+
+### 3. Luồng E2EE Chat & CallKit tắt màn hình
+
+```mermaid
+sequenceDiagram
+    participant A as Thiết bị A (Sender)
+    participant BE as NestJS Backend
+    participant FCM as Firebase FCM
+    participant B as Thiết bị B (Receiver)
+
+    Note over A,B: Nhắn tin E2EE (RSA-2048 + AES-256-GCM)
+    A->>BE: Gửi ciphertext qua Socket.IO (/chat)
+    BE->>FCM: Data-only High-Priority Push (khi B ở nền)
+    FCM->>B: Đánh thức Background Isolate
+    B->>B: Giải mã cục bộ & hiện Local Notification
+
+    Note over A,B: Cuộc gọi Voice/Video (LiveKit + CallKit)
+    A->>BE: Khởi tạo cuộc gọi & cấp LiveKit Token
+    BE->>FCM: Data-only Push (incoming_call)
+    FCM->>B: Mở màn hình đổ chuông CallKit (kể cả tắt máy)
+    B-->>A: Chấp nhận & kết nối trực tiếp qua LiveKit WebRTC
+```
+
+### 4. Pipeline CI/CD
+
+```mermaid
+flowchart LR
+    Push["Push / PR (develop, master)"] --> CI["CI: Lint, Build & Jest Tests"]
+    CI -->|"Merge develop / master"| Docker["Build & Push Docker Image (GHCR)"]
+    Docker --> Release["Tạo GitHub Release (kèm docker-compose & .env.example)"]
 ```
 
 ---
