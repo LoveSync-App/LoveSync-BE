@@ -1,11 +1,13 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
+import { Connection, Model, Types } from 'mongoose';
+import { CoupleService } from '../couples/couple.service';
 import { Couple, CoupleDocument } from '../couples/schemas/couple.schema';
 import { CoupleStatus } from '../couples/enum/couple-status.enum';
 import { Device, DeviceDocument } from '../device/schema/device.schema';
@@ -17,16 +19,23 @@ import {
 } from './constants/quiz-questions.constant';
 import {
   CreateSwipeDto,
+  SendMatchMessageDto,
   UpdateDiscoveryLocationDto,
   UpdatePreferencesDto,
   UpsertDiscoveryProfileDto,
 } from './dto/discovery.dto';
+import { DiscoveryGateway } from './discovery.gateway';
 import {
   DiscoveryGender,
   DiscoveryProfile,
   DiscoveryProfileDocument,
 } from './schemas/discovery-profile.schema';
 import { Match, MatchDocument, MatchStatus } from './schemas/match.schema';
+import {
+  MatchMessage,
+  MatchMessageDocument,
+  MatchMessageType,
+} from './schemas/match-message.schema';
 import { Swipe, SwipeAction, SwipeDocument } from './schemas/swipe.schema';
 import {
   AiMatchmakerService,
@@ -64,14 +73,20 @@ export class DiscoveryService {
     private readonly swipeModel: Model<SwipeDocument>,
     @InjectModel(Match.name)
     private readonly matchModel: Model<MatchDocument>,
+    @InjectModel(MatchMessage.name)
+    private readonly matchMessageModel: Model<MatchMessageDocument>,
     @InjectModel(User.name)
     private readonly userModel: Model<UserDocument>,
     @InjectModel(Couple.name)
     private readonly coupleModel: Model<CoupleDocument>,
     @InjectModel(Device.name)
     private readonly deviceModel: Model<DeviceDocument>,
+    @InjectConnection()
+    private readonly connection: Connection,
     private readonly aiMatchmaker: AiMatchmakerService,
     private readonly notificationService: NotificationService,
+    private readonly coupleService: CoupleService,
+    private readonly discoveryGateway: DiscoveryGateway,
   ) {}
 
   public getQuizQuestions() {
@@ -576,7 +591,16 @@ export class DiscoveryService {
         aiIcebreakers: icebreakers,
       });
 
-      // Fire-and-forget FCM push to target user
+      // Emit realtime match event + fire-and-forget FCM push
+      this.discoveryGateway.emitToUsers(
+        [userId, dto.targetUserId],
+        'match:created',
+        {
+          matchId: match._id.toString(),
+          compatibilityScore: match.compatibilityScore,
+        },
+      );
+
       this.deviceModel
         .findOne({ user: targetId })
         .then((device) => {
@@ -605,6 +629,493 @@ export class DiscoveryService {
         aiIcebreakers: match.aiIcebreakers,
       },
     };
+  }
+
+  /**
+   * Sprint 6: List users who liked the current user and haven't been swiped back yet.
+   */
+  public async getLikesReceived(userId: string) {
+    const objectUserId = this.toObjectId(userId, 'userId');
+    const [incomingLikes, mySwipes, activeCouples, viewerProfile, viewerUser] =
+      await Promise.all([
+        this.swipeModel
+          .find({ targetId: objectUserId, action: SwipeAction.LIKE })
+          .sort({ createdAt: -1 })
+          .limit(30)
+          .lean()
+          .exec(),
+        this.swipeModel
+          .find({ swiperId: objectUserId })
+          .select('targetId')
+          .lean()
+          .exec(),
+        this.coupleModel
+          .find({ status: CoupleStatus.ACTIVE })
+          .select('user_1 user_2')
+          .lean()
+          .exec(),
+        this.profileModel.findOne({ userId: objectUserId }).lean().exec(),
+        this.userModel.findById(objectUserId).select('name').lean().exec(),
+      ]);
+
+    const excluded = new Set<string>([userId]);
+    for (const s of mySwipes) excluded.add(s.targetId.toString());
+    for (const c of activeCouples) {
+      excluded.add(c.user_1.toString());
+      excluded.add(c.user_2.toString());
+    }
+
+    const pendingSenderIds = incomingLikes
+      .map((l) => l.swiperId.toString())
+      .filter((id) => !excluded.has(id));
+
+    if (pendingSenderIds.length === 0) return [];
+
+    const senderObjectIds = pendingSenderIds.map(
+      (id) => new Types.ObjectId(id),
+    );
+    const [profiles, users] = await Promise.all([
+      this.profileModel
+        .find({ userId: { $in: senderObjectIds }, isVisible: true })
+        .lean()
+        .exec(),
+      this.userModel
+        .find({ _id: { $in: senderObjectIds } })
+        .select('name avatar')
+        .lean()
+        .exec(),
+    ]);
+
+    const profileMap = new Map(profiles.map((p) => [p.userId.toString(), p]));
+    const userMap = new Map(users.map((u) => [u._id.toString(), u]));
+    const currentYear = new Date().getFullYear();
+
+    const viewerSummary: CandidateProfileSummary = {
+      userId,
+      name: viewerUser?.name || '',
+      bio: viewerProfile?.bio || '',
+      interests: viewerProfile?.interests || [],
+      province: viewerProfile?.province || '',
+      quizAnswers: viewerProfile?.quizAnswers || [],
+      aiPersona: viewerProfile?.aiPersona,
+    };
+
+    const summaries: CandidateProfileSummary[] = [];
+    for (const sid of pendingSenderIds) {
+      const p = profileMap.get(sid);
+      const u = userMap.get(sid);
+      if (!p || !u) continue;
+      summaries.push({
+        userId: sid,
+        name: u.name,
+        bio: p.bio || '',
+        interests: p.interests || [],
+        province: p.province || '',
+        quizAnswers: p.quizAnswers || [],
+        aiPersona: p.aiPersona,
+      });
+    }
+
+    const compatMap = await this.aiMatchmaker.scoreCandidates(
+      viewerSummary,
+      summaries,
+    );
+
+    return summaries.map((s) => {
+      const p = profileMap.get(s.userId);
+      const u = userMap.get(s.userId);
+      const compat = compatMap.get(s.userId) || {
+        score: 80,
+        reason: 'Người này đã thích bạn — thử làm quen nhé!',
+      };
+      return {
+        userId: s.userId,
+        name: u.name,
+        avatar: u.avatar || p.photos?.[0] || '',
+        age: currentYear - p.birthYear,
+        province: p.province || '',
+        bio: p.bio || '',
+        interests: p.interests || [],
+        compatibilityScore: compat.score,
+        compatibilityReason: compat.reason,
+      };
+    });
+  }
+
+  /**
+   * Sprint 6: List active matches for current user.
+   */
+  public async getMatches(userId: string) {
+    const objectUserId = this.toObjectId(userId, 'userId');
+    const matches = await this.matchModel
+      .find({
+        users: objectUserId,
+        status: MatchStatus.ACTIVE,
+      })
+      .sort({ lastMessageAt: -1, updatedAt: -1 })
+      .lean()
+      .exec();
+
+    if (matches.length === 0) return [];
+
+    const partnerIds = matches
+      .map(
+        (m) =>
+          m.users.find((uid) => uid.toString() !== userId)?.toString() || '',
+      )
+      .filter(Boolean);
+
+    const partnerObjectIds = partnerIds.map((id) => new Types.ObjectId(id));
+    const [users, profiles] = await Promise.all([
+      this.userModel
+        .find({ _id: { $in: partnerObjectIds } })
+        .select('name avatar')
+        .lean()
+        .exec(),
+      this.profileModel
+        .find({ userId: { $in: partnerObjectIds } })
+        .select('userId photos province birthYear')
+        .lean()
+        .exec(),
+    ]);
+
+    const userMap = new Map(users.map((u) => [u._id.toString(), u]));
+    const profileMap = new Map(profiles.map((p) => [p.userId.toString(), p]));
+    const currentYear = new Date().getFullYear();
+
+    return matches.map((m) => {
+      const partnerId =
+        m.users.find((uid) => uid.toString() !== userId)?.toString() || '';
+      const u = userMap.get(partnerId);
+      const p = profileMap.get(partnerId);
+      return {
+        id: m._id.toString(),
+        partnerId,
+        partnerName: u?.name || 'Người dùng LoveSync',
+        partnerAvatar: u?.avatar || p?.photos?.[0] || '',
+        partnerAge: p ? currentYear - p.birthYear : null,
+        partnerProvince: p?.province || '',
+        compatibilityScore: m.compatibilityScore,
+        compatibilityReason: m.compatibilityReason,
+        aiIcebreakers: m.aiIcebreakers || [],
+        coupleRequestBy: m.coupleRequestBy?.toString() || null,
+        lastMessagePreview: m.lastMessagePreview || '',
+        lastMessageAt: m.lastMessageAt ? m.lastMessageAt.toISOString() : null,
+      };
+    });
+  }
+
+  /**
+   * Sprint 6: Fetch match chat history + AI Icebreakers & couple request state.
+   */
+  public async getMatchMessages(userId: string, matchId: string, limit = 50) {
+    const match = await this.findAuthorizedMatch(userId, matchId);
+    const safeLimit = Math.max(1, Math.min(100, limit));
+
+    const messages = await this.matchMessageModel
+      .find({ matchId: match._id })
+      .sort({ createdAt: -1 })
+      .limit(safeLimit)
+      .lean()
+      .exec();
+
+    const ordered = messages.reverse().map((msg) => {
+      const createdAt = (msg as unknown as { createdAt?: Date }).createdAt;
+      return {
+        id: msg._id.toString(),
+        matchId: msg.matchId.toString(),
+        senderId: msg.senderId.toString(),
+        type: msg.type,
+        content: msg.content,
+        imageUrl: msg.imageUrl || '',
+        createdAt: createdAt
+          ? createdAt.toISOString()
+          : new Date().toISOString(),
+      };
+    });
+
+    return {
+      matchId: match._id.toString(),
+      status: match.status,
+      coupleRequestBy: match.coupleRequestBy?.toString() || null,
+      aiIcebreakers: match.aiIcebreakers || [],
+      messages: ordered,
+    };
+  }
+
+  /**
+   * Sprint 6: Send a text/image message in Match Chat, broadcast via Socket.IO & FCM.
+   */
+  public async sendMatchMessage(
+    userId: string,
+    matchId: string,
+    dto: SendMatchMessageDto,
+  ) {
+    const match = await this.findAuthorizedMatch(userId, matchId);
+    if (match.status !== MatchStatus.ACTIVE) {
+      throw new BadRequestException('This match is no longer active');
+    }
+
+    const type = dto.type || MatchMessageType.TEXT;
+    const content = dto.content?.trim() || '';
+    const imageUrl = dto.imageUrl?.trim() || '';
+
+    if (type === MatchMessageType.TEXT && !content) {
+      throw new BadRequestException('Message content is required');
+    }
+    if (type === MatchMessageType.IMAGE && !imageUrl) {
+      throw new BadRequestException('Image URL is required');
+    }
+
+    const senderObjectId = this.toObjectId(userId, 'userId');
+    const created = await this.matchMessageModel.create({
+      matchId: match._id,
+      senderId: senderObjectId,
+      type,
+      content,
+      imageUrl,
+    });
+
+    const preview =
+      type === MatchMessageType.IMAGE ? '[Hình ảnh]' : content.slice(0, 120);
+    const now = new Date();
+    match.lastMessageAt = now;
+    match.lastMessagePreview = preview;
+    await match.save();
+
+    const messagePayload = {
+      id: created._id.toString(),
+      matchId: match._id.toString(),
+      senderId: userId,
+      type: created.type,
+      content: created.content,
+      imageUrl: created.imageUrl || '',
+      createdAt: now.toISOString(),
+    };
+
+    const partnerId =
+      match.users.find((u) => u.toString() !== userId)?.toString() || '';
+
+    this.discoveryGateway.emitToMatch(
+      match._id.toString(),
+      'match:new_message',
+      messagePayload,
+    );
+    if (partnerId) {
+      this.discoveryGateway.emitToUsers(
+        [partnerId],
+        'match:new_message',
+        messagePayload,
+      );
+      this.sendPushToUser(partnerId, 'Tin nhắn làm quen mới 💬', preview);
+    }
+
+    return messagePayload;
+  }
+
+  /**
+   * Sprint 6: Unmatch an active match.
+   */
+  public async unmatch(userId: string, matchId: string) {
+    const match = await this.findAuthorizedMatch(userId, matchId);
+    match.status = MatchStatus.UNMATCHED;
+    await match.save();
+
+    const partnerId =
+      match.users.find((u) => u.toString() !== userId)?.toString() || '';
+    if (partnerId) {
+      this.discoveryGateway.emitToUsers([partnerId], 'match:unmatched', {
+        matchId: match._id.toString(),
+      });
+    }
+
+    return { matchId: match._id.toString(), status: match.status };
+  }
+
+  /**
+   * Sprint 6: Two-step mutual confirmation to upgrade a Match into an official Couple Space.
+   * When both users agree, executes a MongoDB Transaction to create the Couple,
+   * hide both DiscoveryProfiles, and archive all remaining single Matches.
+   */
+  public async requestOfficialCouple(userId: string, matchId: string) {
+    const match = await this.findAuthorizedMatch(userId, matchId);
+    if (match.status !== MatchStatus.ACTIVE) {
+      throw new BadRequestException('This match is no longer active');
+    }
+
+    const actorObjectId = this.toObjectId(userId, 'userId');
+    const partnerObjectId = match.users.find((u) => !u.equals(actorObjectId));
+    if (!partnerObjectId) {
+      throw new BadRequestException('Match partner not found');
+    }
+    const partnerId = partnerObjectId.toString();
+
+    const actorUser = await this.userModel
+      .findById(actorObjectId)
+      .select('name')
+      .lean()
+      .exec();
+    const actorName = actorUser?.name || 'Người ấy';
+
+    // Step 1: First person requests official couple
+    if (!match.coupleRequestBy) {
+      match.coupleRequestBy = actorObjectId;
+      await match.save();
+
+      const sysMsg = await this.matchMessageModel.create({
+        matchId: match._id,
+        senderId: actorObjectId,
+        type: MatchMessageType.SYSTEM,
+        content: `${actorName} muốn chính thức ghép đôi cùng bạn 💕`,
+      });
+
+      const payload = {
+        matchId: match._id.toString(),
+        coupleRequestBy: userId,
+        systemMessage: {
+          id: sysMsg._id.toString(),
+          matchId: match._id.toString(),
+          senderId: userId,
+          type: MatchMessageType.SYSTEM,
+          content: sysMsg.content,
+          imageUrl: '',
+          createdAt: new Date().toISOString(),
+        },
+      };
+
+      this.discoveryGateway.emitToMatch(
+        match._id.toString(),
+        'match:couple_request',
+        payload,
+      );
+      this.discoveryGateway.emitToUsers(
+        [partnerId],
+        'match:couple_request',
+        payload,
+      );
+      this.sendPushToUser(
+        partnerId,
+        'Lời mời chính thức ghép đôi 💕',
+        `${actorName} muốn mở không gian Couple Space cùng bạn!`,
+      );
+
+      return {
+        upgraded: false,
+        coupleRequestBy: userId,
+      };
+    }
+
+    // Same user pressed again -> idempotent pending response
+    if (match.coupleRequestBy.equals(actorObjectId)) {
+      return {
+        upgraded: false,
+        coupleRequestBy: userId,
+      };
+    }
+
+    // Step 2: Partner already requested -> Run MongoDB Transaction to upgrade to Couple!
+    const session = await this.connection.startSession();
+    session.startTransaction();
+    try {
+      const couple = await this.coupleService.activateCouplePairInSession(
+        partnerObjectId,
+        actorObjectId,
+        actorObjectId,
+        session,
+      );
+
+      await this.matchModel
+        .updateOne(
+          { _id: match._id },
+          { $set: { status: MatchStatus.UPGRADED_TO_COUPLE } },
+        )
+        .session(session);
+
+      await this.matchModel
+        .updateMany(
+          {
+            _id: { $ne: match._id },
+            status: MatchStatus.ACTIVE,
+            users: { $in: [actorObjectId, partnerObjectId] },
+          },
+          { $set: { status: MatchStatus.ARCHIVED } },
+        )
+        .session(session);
+
+      await this.profileModel
+        .updateMany(
+          { userId: { $in: [actorObjectId, partnerObjectId] } },
+          { $set: { isVisible: false } },
+        )
+        .session(session);
+
+      await session.commitTransaction();
+
+      const upgradedPayload = {
+        matchId: match._id.toString(),
+        coupleId: couple._id.toString(),
+      };
+      this.discoveryGateway.emitToMatch(
+        match._id.toString(),
+        'match:couple_upgraded',
+        upgradedPayload,
+      );
+      this.discoveryGateway.emitToUsers(
+        [userId, partnerId],
+        'match:couple_upgraded',
+        upgradedPayload,
+      );
+      this.sendPushToUser(
+        partnerId,
+        'Chính thức thành cặp đôi! 🎉',
+        `${actorName} đã đồng ý — không gian Couple Space của hai bạn đã sẵn sàng!`,
+      );
+
+      return {
+        upgraded: true,
+        coupleId: couple._id.toString(),
+      };
+    } catch (error) {
+      await session.abortTransaction();
+      throw error;
+    } finally {
+      await session.endSession();
+    }
+  }
+
+  private async findAuthorizedMatch(
+    userId: string,
+    matchId: string,
+  ): Promise<MatchDocument> {
+    const objectUserId = this.toObjectId(userId, 'userId');
+    const objectMatchId = this.toObjectId(matchId, 'matchId');
+    const match = await this.matchModel.findById(objectMatchId).exec();
+    if (!match) {
+      throw new NotFoundException('Match not found');
+    }
+    const isMember = match.users.some((u) => u.equals(objectUserId));
+    if (!isMember) {
+      throw new ForbiddenException('You are not a participant of this match');
+    }
+    return match;
+  }
+
+  private sendPushToUser(userId: string, title: string, body: string) {
+    if (!Types.ObjectId.isValid(userId)) return;
+    this.deviceModel
+      .findOne({ user: new Types.ObjectId(userId) })
+      .then((device) => {
+        if (device?.token) {
+          void this.notificationService.sendNotification(
+            device.token,
+            title,
+            body,
+          );
+        }
+      })
+      .catch(() => {
+        // Ignore FCM delivery errors
+      });
   }
 
   private toObjectId(id: string, fieldName: string): Types.ObjectId {
