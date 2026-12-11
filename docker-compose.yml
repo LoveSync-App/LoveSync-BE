@@ -11,6 +11,7 @@ services:
       - path: .env
         required: false
     environment:
+      NODE_ENV: ${NODE_ENV:-development}
       PORT: ${PORT:-8080}
       API_PREFIX: ${API_PREFIX:-api}
       MONGO_URI: ${MONGO_URI:-mongodb://mongo:27017/lovesync?replicaSet=rs0&directConnection=true}

@@ -40,7 +40,7 @@ import {
     DeviceModule,
     NotificationModule,
   ],
-  exports: [MongooseModule],
+  exports: [MongooseModule, CoupleService],
   controllers: [CoupleController],
   providers: [CoupleService],
 })

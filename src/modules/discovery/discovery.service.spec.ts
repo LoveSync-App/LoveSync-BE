@@ -1,9 +1,12 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
-import { Types } from 'mongoose';
+import { Connection, Types } from 'mongoose';
+import type { CoupleService } from '../couples/couple.service';
+import type { NotificationService } from '../notifications/notification_service';
+import type { DiscoveryGateway } from './discovery.gateway';
 import { DiscoveryService } from './discovery.service';
+import { MatchStatus } from './schemas/match.schema';
 import { SwipeAction } from './schemas/swipe.schema';
 import type { AiMatchmakerService } from './services/ai-matchmaker.service';
-import type { NotificationService } from '../notifications/notification_service';
 
 describe('DiscoveryService', () => {
   const userAId = new Types.ObjectId().toString();
@@ -12,8 +15,13 @@ describe('DiscoveryService', () => {
   const makeLeanQuery = <T>(value: T) => ({
     select: jest.fn().mockReturnThis(),
     limit: jest.fn().mockReturnThis(),
+    sort: jest.fn().mockReturnThis(),
     lean: jest.fn().mockReturnThis(),
     exec: jest.fn().mockResolvedValue(value),
+  });
+
+  const makeSessionQuery = <T>(value: T) => ({
+    session: jest.fn().mockResolvedValue(value),
   });
 
   const makeService = () => {
@@ -21,6 +29,7 @@ describe('DiscoveryService', () => {
       findOne: jest.fn(),
       find: jest.fn(),
       findOneAndUpdate: jest.fn(),
+      updateMany: jest.fn().mockReturnValue(makeSessionQuery({})),
     };
     const swipeModel = {
       find: jest.fn(),
@@ -29,6 +38,13 @@ describe('DiscoveryService', () => {
     };
     const matchModel = {
       findOne: jest.fn(),
+      findById: jest.fn(),
+      create: jest.fn(),
+      updateOne: jest.fn().mockReturnValue(makeSessionQuery({})),
+      updateMany: jest.fn().mockReturnValue(makeSessionQuery({})),
+    };
+    const matchMessageModel = {
+      find: jest.fn(),
       create: jest.fn(),
     };
     const userModel = {
@@ -42,6 +58,16 @@ describe('DiscoveryService', () => {
     const deviceModel = {
       findOne: jest.fn().mockResolvedValue(null),
     };
+    const mockSession = {
+      startTransaction: jest.fn(),
+      commitTransaction: jest.fn().mockResolvedValue(undefined),
+      abortTransaction: jest.fn().mockResolvedValue(undefined),
+      endSession: jest.fn().mockResolvedValue(undefined),
+    };
+    const connection = {
+      startSession: jest.fn().mockResolvedValue(mockSession),
+    } as unknown as Connection;
+
     const aiMatchmaker = {
       generateVibePersona: jest.fn(),
       scoreCandidates: jest
@@ -53,20 +79,39 @@ describe('DiscoveryService', () => {
         .fn()
         .mockResolvedValue(['Chào bạn!', 'Hôm nay thế nào?', 'Cà phê nhé?']),
     } as unknown as AiMatchmakerService;
+
     const sendNotificationMock = jest.fn().mockResolvedValue(undefined);
     const notificationService = {
       sendNotification: sendNotificationMock,
     } as unknown as NotificationService;
 
+    const activateCoupleMock = jest.fn().mockResolvedValue({
+      _id: new Types.ObjectId(),
+    });
+    const coupleService = {
+      activateCouplePairInSession: activateCoupleMock,
+    } as unknown as CoupleService;
+
+    const emitToUsersMock = jest.fn();
+    const emitToMatchMock = jest.fn();
+    const discoveryGateway = {
+      emitToUsers: emitToUsersMock,
+      emitToMatch: emitToMatchMock,
+    } as unknown as DiscoveryGateway;
+
     const service = new DiscoveryService(
       profileModel as never,
       swipeModel as never,
       matchModel as never,
+      matchMessageModel as never,
       userModel as never,
       coupleModel as never,
       deviceModel as never,
+      connection,
       aiMatchmaker,
       notificationService,
+      coupleService,
+      discoveryGateway,
     );
 
     return {
@@ -74,12 +119,15 @@ describe('DiscoveryService', () => {
       profileModel,
       swipeModel,
       matchModel,
+      matchMessageModel,
       userModel,
       coupleModel,
       deviceModel,
-      aiMatchmaker,
-      notificationService,
+      mockSession,
       sendNotificationMock,
+      activateCoupleMock,
+      emitToUsersMock,
+      emitToMatchMock,
     };
   };
 
@@ -153,6 +201,50 @@ describe('DiscoveryService', () => {
       'fcm-token-b',
       'Hai bạn đã hợp gu! ✨',
       expect.stringContaining('An'),
+    );
+  });
+
+  it('upgrades Match to official Couple in a transaction when second user confirms', async () => {
+    const {
+      service,
+      matchModel,
+      profileModel,
+      userModel,
+      mockSession,
+      activateCoupleMock,
+      emitToUsersMock,
+    } = makeService();
+
+    const matchId = new Types.ObjectId();
+    const userAObj = new Types.ObjectId(userAId);
+    const userBObj = new Types.ObjectId(userBId);
+
+    matchModel.findById.mockReturnValue({
+      exec: jest.fn().mockResolvedValue({
+        _id: matchId,
+        users: [userAObj, userBObj],
+        status: MatchStatus.ACTIVE,
+        coupleRequestBy: userAObj, // User A already requested
+      }),
+    });
+    userModel.findById.mockReturnValue(makeLeanQuery({ name: 'Minh' }));
+
+    const result = await service.requestOfficialCouple(
+      userBId,
+      matchId.toString(),
+    );
+
+    expect(result.upgraded).toBe(true);
+    expect(result.coupleId).toBeTruthy();
+    expect(activateCoupleMock).toHaveBeenCalledTimes(1);
+    expect(matchModel.updateOne).toHaveBeenCalledTimes(1);
+    expect(matchModel.updateMany).toHaveBeenCalledTimes(1);
+    expect(profileModel.updateMany).toHaveBeenCalledTimes(1);
+    expect(mockSession.commitTransaction).toHaveBeenCalledTimes(1);
+    expect(emitToUsersMock).toHaveBeenCalledWith(
+      [userBId, userAId],
+      'match:couple_upgraded',
+      expect.objectContaining({ matchId: matchId.toString() }),
     );
   });
 });

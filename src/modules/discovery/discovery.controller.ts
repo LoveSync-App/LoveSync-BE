@@ -1,8 +1,10 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
+  Param,
   Patch,
   Post,
   Put,
@@ -13,6 +15,7 @@ import {
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import {
   CreateSwipeDto,
+  SendMatchMessageDto,
   UpdateDiscoveryLocationDto,
   UpdatePreferencesDto,
   UpsertDiscoveryProfileDto,
@@ -119,6 +122,98 @@ export class DiscoveryController {
     return {
       success: true,
       statusCode: 201,
+      data,
+    };
+  }
+
+  @Get('likes-received')
+  @HttpCode(200)
+  async getLikesReceived(@Req() req: AuthenticatedRequest) {
+    const data = await this.discoveryService.getLikesReceived(req.user.id);
+    return {
+      success: true,
+      statusCode: 200,
+      data,
+    };
+  }
+
+  @Get('matches')
+  @HttpCode(200)
+  async getMatches(@Req() req: AuthenticatedRequest) {
+    const data = await this.discoveryService.getMatches(req.user.id);
+    return {
+      success: true,
+      statusCode: 200,
+      data,
+    };
+  }
+
+  @Get('matches/:matchId/messages')
+  @HttpCode(200)
+  async getMatchMessages(
+    @Req() req: AuthenticatedRequest,
+    @Param('matchId') matchId: string,
+    @Query('limit') limit?: string,
+  ) {
+    const parsedLimit = limit ? Number.parseInt(limit, 10) : 50;
+    const data = await this.discoveryService.getMatchMessages(
+      req.user.id,
+      matchId,
+      Number.isFinite(parsedLimit) ? parsedLimit : 50,
+    );
+    return {
+      success: true,
+      statusCode: 200,
+      data,
+    };
+  }
+
+  @Post('matches/:matchId/messages')
+  @HttpCode(201)
+  async sendMatchMessage(
+    @Req() req: AuthenticatedRequest,
+    @Param('matchId') matchId: string,
+    @Body() dto: SendMatchMessageDto,
+  ) {
+    const data = await this.discoveryService.sendMatchMessage(
+      req.user.id,
+      matchId,
+      dto,
+    );
+    return {
+      success: true,
+      statusCode: 201,
+      data,
+    };
+  }
+
+  @Delete('matches/:matchId')
+  @HttpCode(200)
+  async unmatch(
+    @Req() req: AuthenticatedRequest,
+    @Param('matchId') matchId: string,
+  ) {
+    const data = await this.discoveryService.unmatch(req.user.id, matchId);
+    return {
+      success: true,
+      statusCode: 200,
+      data,
+    };
+  }
+
+  @Post('matches/:matchId/couple-request')
+  @HttpCode(200)
+  async requestOfficialCouple(
+    @Req() req: AuthenticatedRequest,
+    @Param('matchId') matchId: string,
+  ) {
+    const data = await this.discoveryService.requestOfficialCouple(
+      req.user.id,
+      matchId,
+    );
+    return {
+      success: true,
+      statusCode: 200,
       data,
     };
   }

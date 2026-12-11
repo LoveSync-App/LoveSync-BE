@@ -565,4 +565,82 @@ export class CoupleService {
       partnerPhone: partner.phone,
     };
   }
+
+  /**
+   * Reusable transactional helper to activate an official Couple pair
+   * (used by Discovery Match -> Couple Upgrade).
+   */
+  public async activateCouplePairInSession(
+    user1Id: Types.ObjectId,
+    user2Id: Types.ObjectId,
+    actorId: Types.ObjectId,
+    session: ClientSession,
+  ): Promise<CoupleDocument> {
+    const existingActive = await this.coupleModel
+      .findOne({
+        $or: [
+          { user_1: user1Id },
+          { user_2: user1Id },
+          { user_1: user2Id },
+          { user_2: user2Id },
+        ],
+        status: CoupleStatus.ACTIVE,
+      })
+      .session(session);
+
+    if (existingActive) {
+      throw new ConflictException(
+        'Either you or your partner is already in an active couple',
+      );
+    }
+
+    let couple = await this.coupleModel
+      .findOne({
+        $or: [
+          { user_1: user1Id, user_2: user2Id },
+          { user_1: user2Id, user_2: user1Id },
+        ],
+      })
+      .session(session);
+
+    if (couple) {
+      couple.status = CoupleStatus.ACTIVE;
+      await couple.save({ session });
+    } else {
+      couple = new this.coupleModel({
+        user_1: user1Id,
+        user_2: user2Id,
+        status: CoupleStatus.ACTIVE,
+      });
+      await couple.save({ session });
+    }
+
+    const startDate = new Date();
+    const period = new this.couplePeriodModel({
+      start_date: startDate,
+      end_date: startDate,
+      couple: couple._id,
+      status: CoupleStatus.ACTIVE,
+    });
+    await period.save({ session });
+
+    await this.syncAnniversaryEvent(couple._id, actorId, startDate, session);
+
+    await this.invitationModel
+      .updateMany(
+        {
+          $or: [
+            { sender: user1Id },
+            { receiver: user1Id },
+            { sender: user2Id },
+            { receiver: user2Id },
+          ],
+          status: InvitationStatus.PENDING,
+        },
+        { $set: { status: InvitationStatus.REJECTED } },
+      )
+      .session(session);
+
+    return couple;
+  }
 }
