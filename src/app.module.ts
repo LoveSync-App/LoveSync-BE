@@ -20,6 +20,7 @@ import { E2eeModule } from './modules/e2ee/e2ee.module';
 import { MailConfigModule } from './config/mail.config';
 import { MailModule } from './modules/mail/mail.module';
 import { RedisConfigModule } from './config/redis.config';
+import { DiscoveryModule } from './modules/discovery/discovery.module';
 
 @Module({
   imports: [
@@ -42,6 +43,7 @@ import { RedisConfigModule } from './config/redis.config';
     MailConfigModule,
     MailModule,
     RedisConfigModule,
+    DiscoveryModule,
   ],
   controllers: [AppController],
   providers: [AppService],
