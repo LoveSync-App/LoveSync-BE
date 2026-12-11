@@ -69,9 +69,7 @@ describe('ChatService.sendMessage (LSV2-9)', () => {
     const e2eeService = {
       getPairKeyVersions: jest
         .fn()
-        .mockResolvedValue(
-          overrides?.e2eeKeys ?? {},
-        ),
+        .mockResolvedValue(overrides?.e2eeKeys ?? {}),
     };
 
     const service = new ChatService(
