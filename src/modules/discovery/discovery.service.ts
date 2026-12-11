@@ -198,7 +198,7 @@ export class DiscoveryService {
       .findOneAndUpdate(
         { userId: objectUserId },
         { $set: updatePayload },
-        { new: true, upsert: true, setDefaultsOnInsert: true },
+        { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true },
       )
       .lean()
       .exec();
@@ -273,7 +273,7 @@ export class DiscoveryService {
       .findOneAndUpdate(
         { userId: objectUserId },
         { $set: update },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .lean()
       .exec();
@@ -514,7 +514,7 @@ export class DiscoveryService {
     await this.swipeModel.findOneAndUpdate(
       { swiperId, targetId },
       { $set: { action: dto.action } },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: 'after' },
     );
 
     if (dto.action !== SwipeAction.LIKE) {
