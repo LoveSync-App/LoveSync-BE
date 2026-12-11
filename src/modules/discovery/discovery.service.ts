@@ -915,7 +915,11 @@ export class DiscoveryService {
         'match:new_message',
         messagePayload,
       );
-      this.sendPushToUser(partnerId, 'Tin nhắn làm quen mới 💬', preview);
+      this.sendPushToUser(
+        partnerId,
+        'Tin nhắn làm quen mới 💬',
+        'Bạn có tin nhắn mới',
+      );
     }
 
     return messagePayload;
