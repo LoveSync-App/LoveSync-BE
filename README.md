@@ -47,45 +47,44 @@ flowchart LR
     BE --> FCM["Firebase FCM & SMTP"]
 ```
 
-### 2. Hành trình người dùng (Single → AI Match → Couple)
+### 2. Hành trình người dùng (Từ làm quen đến cặp đôi)
 
 ```mermaid
 flowchart LR
-    Reg["Đăng ký Email OTP"] --> Quiz["Hồ sơ & Quiz AI"]
-    Quiz --> Swipe["Swipe & Chấm % Hợp gu"]
-    Swipe --> Match["Match Chat & AI Icebreakers"]
-    Match -->|"MongoDB Transaction"| Couple["Không gian Cặp đôi (E2EE, Call, Album, Map)"]
+    Reg["Đăng ký & Xác thực Email"] --> Quiz["Tạo hồ sơ & Trắc nghiệm tính cách"]
+    Quiz --> Swipe["Lướt thẻ & Xem độ hợp gu từ AI"]
+    Swipe --> Match["Trò chuyện cùng gợi ý mở lời AI"]
+    Match -->|"Đồng ý hẹn hò"| Couple["Không gian Cặp đôi (Nhắn tin, Gọi video, Album, Bản đồ)"]
 ```
 
-### 3. Luồng E2EE Chat & CallKit tắt màn hình
+### 3. Cơ chế Nhắn tin bảo mật & Gọi điện khi tắt màn hình
 
 ```mermaid
 sequenceDiagram
-    participant A as Thiết bị A (Sender)
-    participant BE as NestJS Backend
-    participant FCM as Firebase FCM
-    participant B as Thiết bị B (Receiver)
+    participant A as Người gửi
+    participant BE as Máy chủ LoveSync
+    participant FCM as Dịch vụ thông báo
+    participant B as Người nhận
 
-    Note over A,B: Nhắn tin E2EE (RSA-2048 + AES-256-GCM)
-    A->>BE: Gửi ciphertext qua Socket.IO (/chat)
-    BE->>FCM: Data-only High-Priority Push (khi B ở nền)
-    FCM->>B: Đánh thức Background Isolate
-    B->>B: Giải mã cục bộ & hiện Local Notification
+    Note over A,B: Nhắn tin riêng tư (Mã hóa đầu cuối)
+    A->>BE: Gửi tin nhắn đã được khóa bảo mật
+    BE->>FCM: Gửi tín hiệu đánh thức khi người nhận tắt app
+    FCM->>B: Mở khóa tin nhắn ngay trên máy & hiện thông báo
 
-    Note over A,B: Cuộc gọi Voice/Video (LiveKit + CallKit)
-    A->>BE: Khởi tạo cuộc gọi & cấp LiveKit Token
-    BE->>FCM: Data-only Push (incoming_call)
-    FCM->>B: Mở màn hình đổ chuông CallKit (kể cả tắt máy)
-    B-->>A: Chấp nhận & kết nối trực tiếp qua LiveKit WebRTC
+    Note over A,B: Gọi thoại & Video (Đổ chuông khi khóa máy)
+    A->>BE: Bắt đầu cuộc gọi & tạo phòng gọi
+    BE->>FCM: Gửi tín hiệu cuộc gọi đến
+    FCM->>B: Hiện màn hình đổ chuông như cuộc gọi thường
+    B-->>A: Bấm nghe & kết nối trực tiếp hai chiều
 ```
 
-### 4. Pipeline CI/CD
+### 4. Quy trình kiểm tra & phát hành tự động (CI/CD)
 
 ```mermaid
 flowchart LR
-    Push["Push / PR (develop, master)"] --> CI["CI: Lint, Build & Jest Tests"]
-    CI -->|"Merge develop / master"| Docker["Build & Push Docker Image (GHCR)"]
-    Docker --> Release["Tạo GitHub Release (kèm docker-compose & .env.example)"]
+    Push["Đẩy mã nguồn mới"] --> CI["Tự động kiểm tra lỗi & chạy test"]
+    CI -->|"Khi cập nhật bản mới"| Docker["Đóng gói hệ thống (Docker)"]
+    Docker --> Release["Tự động phát hành phiên bản mới"]
 ```
 
 ---
