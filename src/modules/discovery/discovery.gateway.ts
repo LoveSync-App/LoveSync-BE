@@ -122,6 +122,10 @@ export class DiscoveryGateway
     if (typeof authToken === 'string' && authToken.trim()) {
       return authToken.replace(/^Bearer\s+/i, '').trim();
     }
+    const queryToken = client.handshake.query?.token as unknown;
+    if (typeof queryToken === 'string' && queryToken.trim()) {
+      return queryToken.replace(/^Bearer\s+/i, '').trim();
+    }
     const header = client.handshake.headers?.authorization;
     if (typeof header === 'string' && header.trim()) {
       return header.replace(/^Bearer\s+/i, '').trim();

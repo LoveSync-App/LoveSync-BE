@@ -579,17 +579,25 @@ export class DiscoveryService {
         summaryB,
       );
 
-      match = await this.matchModel.create({
-        users: [
-          new Types.ObjectId(sortedIds[0]),
-          new Types.ObjectId(sortedIds[1]),
-        ],
-        pairKey,
-        status: MatchStatus.ACTIVE,
-        compatibilityScore: compat.score,
-        compatibilityReason: compat.reason,
-        aiIcebreakers: icebreakers,
-      });
+      try {
+        match = await this.matchModel.create({
+          users: [
+            new Types.ObjectId(sortedIds[0]),
+            new Types.ObjectId(sortedIds[1]),
+          ],
+          pairKey,
+          status: MatchStatus.ACTIVE,
+          compatibilityScore: compat.score,
+          compatibilityReason: compat.reason,
+          aiIcebreakers: icebreakers,
+        });
+      } catch (err) {
+        const code = (err as { code?: number })?.code;
+        if (code === 11000) {
+          match = await this.matchModel.findOne({ pairKey }).exec();
+        }
+        if (!match) throw err;
+      }
 
       // Emit realtime match event + fire-and-forget FCM push
       this.discoveryGateway.emitToUsers(
