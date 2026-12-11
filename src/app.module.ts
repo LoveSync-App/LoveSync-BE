@@ -21,6 +21,7 @@ import { MailConfigModule } from './config/mail.config';
 import { MailModule } from './modules/mail/mail.module';
 import { RedisConfigModule } from './config/redis.config';
 import { DiscoveryModule } from './modules/discovery/discovery.module';
+import { MockDataModule } from './modules/seed/mock-data.module';
 
 @Module({
   imports: [
@@ -44,6 +45,7 @@ import { DiscoveryModule } from './modules/discovery/discovery.module';
     MailModule,
     RedisConfigModule,
     DiscoveryModule,
+    MockDataModule,
   ],
   controllers: [AppController],
   providers: [AppService],
