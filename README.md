@@ -31,6 +31,64 @@ Backend API, Realtime Socket.IO & AI Matchmaking service cho **LoveSync V2** —
 
 ---
 
+## Kiến trúc & Luồng hoạt động
+
+### 1. Kiến trúc tổng quan
+
+```mermaid
+flowchart LR
+    App["LoveSync Mobile (Flutter)"] -->|"REST API & Socket.IO"| BE["LoveSync Backend (NestJS :8080)"]
+
+    BE --> Mongo[("MongoDB 7 (Database)")]
+    BE --> Redis[("Redis 7 (Cache & OTP)")]
+    BE --> MinIO[("MinIO S3 (Media)")]
+    BE --> AI["OpenAI-Compatible AI"]
+    BE --> LiveKit["LiveKit Cloud (WebRTC)"]
+    BE --> FCM["Firebase FCM & SMTP"]
+```
+
+### 2. Hành trình người dùng (Từ làm quen đến cặp đôi)
+
+```mermaid
+flowchart LR
+    Reg["Đăng ký & Xác thực Email"] --> Quiz["Tạo hồ sơ & Trắc nghiệm tính cách"]
+    Quiz --> Swipe["Lướt thẻ & Xem độ hợp gu từ AI"]
+    Swipe --> Match["Trò chuyện cùng gợi ý mở lời AI"]
+    Match -->|"Đồng ý hẹn hò"| Couple["Không gian Cặp đôi (Nhắn tin, Gọi video, Album, Bản đồ)"]
+```
+
+### 3. Cơ chế Nhắn tin bảo mật & Gọi điện khi tắt màn hình
+
+```mermaid
+sequenceDiagram
+    participant A as Người gửi
+    participant BE as Máy chủ LoveSync
+    participant FCM as Dịch vụ thông báo
+    participant B as Người nhận
+
+    Note over A,B: Nhắn tin riêng tư (Mã hóa đầu cuối)
+    A->>BE: Gửi tin nhắn đã được khóa bảo mật
+    BE->>FCM: Gửi tín hiệu đánh thức khi người nhận tắt app
+    FCM->>B: Mở khóa tin nhắn ngay trên máy & hiện thông báo
+
+    Note over A,B: Gọi thoại & Video (Đổ chuông khi khóa máy)
+    A->>BE: Bắt đầu cuộc gọi & tạo phòng gọi
+    BE->>FCM: Gửi tín hiệu cuộc gọi đến
+    FCM->>B: Hiện màn hình đổ chuông như cuộc gọi thường
+    B-->>A: Bấm nghe & kết nối trực tiếp hai chiều
+```
+
+### 4. Quy trình kiểm tra & phát hành tự động (CI/CD)
+
+```mermaid
+flowchart LR
+    Push["Đẩy mã nguồn mới"] --> CI["Tự động kiểm tra lỗi & chạy test"]
+    CI -->|"Khi cập nhật bản mới"| Docker["Đóng gói hệ thống (Docker)"]
+    Docker --> Release["Tự động phát hành phiên bản mới"]
+```
+
+---
+
 ## Công nghệ sử dụng
 
 - **Framework:** NestJS 11, TypeScript 5
