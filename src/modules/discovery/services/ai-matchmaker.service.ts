@@ -231,7 +231,7 @@ export class AiMatchmakerService {
           {
             role: 'system',
             content:
-              'Bạn là trợ lý mở lời tinh tế của LoveSync. Tạo 3 câu mở lời tiếng Việt tự nhiên, thân thiện (mỗi câu dưới 18 từ) để 2 người vừa match bắt đầu trò chuyện. Trả về JSON: { "icebreakers": ["...", "...", "..."] }.',
+              'Bạn là trợ lý mở lời tinh tế của LoveSync. Tạo 3 câu mở lời tiếng Việt tự nhiên, thân thiện (mỗi câu dưới 18 từ) để 2 người vừa match bắt đầu trò chuyện. KHÔNG gọi đích danh tên riêng (chỉ dùng "bạn" hoặc "cậu") để cả hai người đều bấm gửi được. Trả về JSON: { "icebreakers": ["...", "...", "..."] }.',
           },
           {
             role: 'user',
