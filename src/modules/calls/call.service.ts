@@ -148,7 +148,12 @@ export class CallService {
       'call:ringing',
       callPayload,
     );
-    void this.sendIncomingCallNotification(calleeId, caller.name, call);
+    void this.sendIncomingCallNotification(
+      calleeId,
+      caller.name,
+      caller.avatar || '',
+      call,
+    );
 
     return this.withConnection(callPayload, token, call.type);
   }
@@ -201,13 +206,28 @@ export class CallService {
   }
 
   async cancel(userId: string, callId: string) {
-    return this.finishRingingCall(
+    const result = await this.finishRingingCall(
       userId,
       callId,
       'caller',
       CallStatus.CANCELED,
       'call:canceled',
     );
+    const rawCallee = result?.callee as
+      | { _id?: Types.ObjectId | string }
+      | string
+      | undefined;
+    const rawCalleeId =
+      typeof rawCallee === 'string'
+        ? rawCallee
+        : (rawCallee?._id?.toString() ?? '');
+    const calleeId = Types.ObjectId.isValid(rawCalleeId)
+      ? new Types.ObjectId(rawCalleeId)
+      : null;
+    if (calleeId) {
+      void this.sendCallDismissNotification(calleeId, callId, 'call_cancelled');
+    }
+    return result;
   }
 
   async end(userId: string, callId: string) {
@@ -653,6 +673,7 @@ export class CallService {
   private async sendIncomingCallNotification(
     calleeId: Types.ObjectId,
     callerName: string,
+    callerAvatar: string,
     call: CallDocument,
   ) {
     try {
@@ -660,21 +681,36 @@ export class CallService {
       if (!device?.token) {
         return;
       }
-      await this.notificationService.sendNotification(
-        device.token,
-        call.type === CallType.VIDEO ? 'Cuộc gọi video đến' : 'Cuộc gọi đến',
-        call.type === CallType.VIDEO
-          ? `${callerName} đang gọi video cho bạn`
-          : `${callerName} đang gọi cho bạn`,
-        {
-          type: 'incoming_call',
-          callId: call._id.toString(),
-          callType: call.type,
-          callerId: call.caller.toString(),
-        },
-      );
+      await this.notificationService.sendDataMessage(device.token, {
+        type: 'incoming_call',
+        callId: call._id.toString(),
+        callType: call.type,
+        callerId: call.caller.toString(),
+        callerName: callerName || 'Người ấy',
+        callerAvatar: callerAvatar || '',
+        coupleId: call.couple.toString(),
+      });
     } catch (error) {
       this.logger.warn(`Could not send incoming call notification: ${error}`);
+    }
+  }
+
+  private async sendCallDismissNotification(
+    targetUserId: Types.ObjectId,
+    callId: string,
+    type: 'call_cancelled' | 'call_ended',
+  ) {
+    try {
+      const device = await this.deviceModel
+        .findOne({ user: targetUserId })
+        .lean();
+      if (!device?.token) return;
+      await this.notificationService.sendDataMessage(device.token, {
+        type,
+        callId,
+      });
+    } catch (error) {
+      this.logger.warn(`Could not send call dismiss notification: ${error}`);
     }
   }
 
