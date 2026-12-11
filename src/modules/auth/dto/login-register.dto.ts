@@ -1,4 +1,4 @@
-import { IsEmail, IsNotEmpty, MinLength } from 'class-validator';
+import { IsEmail, IsNotEmpty, Length, MinLength } from 'class-validator';
 
 export class LoginRegisterDto {
   @IsNotEmpty()
@@ -15,4 +15,8 @@ export class LoginRegisterDto {
   @IsNotEmpty()
   @MinLength(6)
   passwordConfirm: string;
+
+  @IsNotEmpty()
+  @Length(6, 6)
+  otp: string;
 }
