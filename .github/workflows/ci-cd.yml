@@ -1,0 +1,124 @@
+name: LoveSync-BE CI/CD
+
+on:
+  pull_request:
+    branches: [develop, master]
+  push:
+    branches: [develop, master]
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  test-and-lint:
+    name: Lint, Test & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Run Jest unit tests
+        run: npm run test
+
+      - name: Verify NestJS build
+        run: npm run build
+
+  build-and-release:
+    name: Build Docker Image (GHCR) & GitHub Release
+    needs: test-and-lint
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute release metadata
+        id: meta
+        shell: bash
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          IMAGE_LOWER=$(echo "${{ env.IMAGE_NAME }}" | tr '[:upper:]' '[:lower:]')
+          echo "image_lower=${IMAGE_LOWER}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+            echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
+            echo "docker_tags=${{ env.REGISTRY }}/${IMAGE_LOWER}:${TAG},${{ env.REGISTRY }}/${IMAGE_LOWER}:latest,${{ env.REGISTRY }}/${IMAGE_LOWER}:sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          elif [[ "${GITHUB_REF}" == "refs/heads/master" ]]; then
+            TAG="v2.0.${GITHUB_RUN_NUMBER}"
+            echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+            echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
+            echo "docker_tags=${{ env.REGISTRY }}/${IMAGE_LOWER}:${TAG},${{ env.REGISTRY }}/${IMAGE_LOWER}:latest,${{ env.REGISTRY }}/${IMAGE_LOWER}:sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          else
+            TAG="v2.0.${GITHUB_RUN_NUMBER}-beta"
+            echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+            echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "docker_tags=${{ env.REGISTRY }}/${IMAGE_LOWER}:${TAG},${{ env.REGISTRY }}/${IMAGE_LOWER}:develop,${{ env.REGISTRY }}/${IMAGE_LOWER}:sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push Docker image
+        id: docker_build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.docker_tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.release_tag }}
+          name: "LoveSync-BE ${{ steps.meta.outputs.release_tag }}"
+          prerelease: ${{ steps.meta.outputs.is_prerelease }}
+          generate_release_notes: true
+          body: |
+            ## Docker Image (GitHub Container Registry)
+            - **Image:** `ghcr.io/${{ steps.meta.outputs.image_lower }}:${{ steps.meta.outputs.release_tag }}`
+            - **Digest:** `${{ steps.docker_build.outputs.digest }}`
+            - **Commit:** `${{ steps.meta.outputs.short_sha }}`
+
+            ### Quick Pull
+            ```bash
+            docker pull ghcr.io/${{ steps.meta.outputs.image_lower }}:${{ steps.meta.outputs.release_tag }}
+            ```
+          files: |
+            docker-compose.yml
+            .env.example
