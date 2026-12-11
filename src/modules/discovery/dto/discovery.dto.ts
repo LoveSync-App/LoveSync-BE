@@ -15,6 +15,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { DiscoveryGender } from '../schemas/discovery-profile.schema';
+import { MatchMessageType } from '../schemas/match-message.schema';
 import { SwipeAction } from '../schemas/swipe.schema';
 
 export class QuizAnswerDto {
@@ -171,4 +172,20 @@ export class CreateSwipeDto {
 
   @IsEnum(SwipeAction)
   action: SwipeAction;
+}
+
+export class SendMatchMessageDto {
+  @IsOptional()
+  @IsEnum(MatchMessageType)
+  type?: MatchMessageType;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  content?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  imageUrl?: string;
 }
